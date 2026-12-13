@@ -1,207 +1,477 @@
-# C と C++ から mixer を使う
+# YAML、C と C++ から mixer を使う
 
-mixer は外の入口から strip が選んだ ch を受け、send で bus へ送り、bus の ch を出口へ割り当てます。bus から別の bus への send も作れます。bus の輪と、同じ出口の同じ ch を二つの bus に割り当てる構成は拒否します。
+mixer は、port の受ける側から strip が選んだ ch を受け、insert、EQ、dynamics、delay で処理し、send で bus へ送ります。bus は音を足し合わせ、port の出す側へ ch を割り当てます。利用者は bus から別の bus への send も作れます。native は bus の輪を拒否します。出口の一つの ch は、一つの bus または一つの strip の一つの direct out が持ち、別の持ち主との重なりを拒否します。同じ持ち主の複数の ch を一つの出口の ch へ割り当てると、音を足し合わせます。
+
+## 構成、一覧、状態
+
+| 情報 | 内容 |
+|---|---|
+| 構成 | 利用者が決めた port、strip、bus、send、insert、parameter、sample rate、clock です |
+| 一覧 | 構成から導く名前、path、型、範囲、帰属、処理順です |
+| 状態 | 実際の ch 数、受信 port、device の停止と理由、読み手ごとの計測です |
+
+native は受理済みの構成を一つ持ち、YAML、C の struct、C++ の header、Python と REST は同じ設定を表します。利用者は完全な構成を読み出し、そのまま作成や書き込みへ渡せます。読み書きは、設定値、strip と insert の順、選んだ clock、確定した insert 名、宣言した port、既定の ch の対応を保ちます。
 
 ## YAML で組み立てる
 
+次の文書は、受ける側と出す側を一つの network port に宣言します。利用者は文書を `mixer.yaml` に保存し、`ghidorah check mixer.yaml` で資源を開かずに検査できます。
+
 ```yaml
-defaults: {sample_rate: 48000, buffer_ms: 40, mode: exclusive}
+mixer: {sample_rate: 48000}
+defaults:
+  device:
+    input: {mode: exclusive, sample_format: pcm16, buffer_ms: 40}
+    output: {mode: shared, sample_format: float32, buffer_ms: 40}
+  network:
+    input: {sample_format: float32, buffer_ms: 40, max_datagram_bytes: 1200}
+    output: {sample_format: float32, buffer_ms: 40, max_datagram_bytes: 1200}
 clock: os
-inputs:
-  incoming: {receive: {address: 0.0.0.0, port: 7000}, channels: 2, format: float32}
-outputs:
-  outgoing: {send: {address: 127.0.0.1, port: 7001}, channels: 2, format: pcm24}
+ports:
+  peer:
+    kind: network
+    input: {address: 127.0.0.1, port: 0, channels: 2}
+    output: {address: 127.0.0.1, port: 7001, channels: 2}
 strips:
   voice:
-    input: incoming
+    input: peer
     first_channel: 0
     channels: 2
-    format: stereo
-    pan: 0
+    layout: stereo
     input_gain_db: 0
     fader_db: 0
     mute: false
-    inserts:
-      - kind: eq
-        high_pass: {enabled: true, frequency_hz: 80}
-      - kind: dynamics
-        compressor: {enabled: true, threshold_dbfs: -18, ratio: 4, attack_ms: 10, release_ms: 100}
-        limiter: {enabled: true, ceiling_dbfs: -1, release_ms: 50}
+    pan: 0
+    eq: {high_pass: {enabled: true, frequency_hz: 80}}
+    delay_ms: 12.5
+    dynamics: {limiter: {enabled: true, ceiling_dbfs: -1, release_ms: 50}}
 buses:
-  main: {channels: 2, format: stereo, output: outgoing, output_channels: [0, 1], fader_db: 0, mute: false, inserts: []}
+  main: {channels: 2, layout: stereo, output: peer, output_channels: [0, 1]}
 sends:
-  voice_to_main: {from: {strip: voice}, to: main, gain_db: 0}
+  mix:
+    from: {strip: voice}
+    to: main
+    channels: [{from: 0, to: 0, gain_db: 0}, {from: 1, to: 1, gain_db: 0}]
 ```
 
-`inputs`、`outputs`、`strips`、`buses`、`sends` は名前を key にする mapping です。五つの mapping は必須で、空でも構いません。外の口は一度だけ宣言し、strip と bus はその名前を参照します。同じ device または同じ方向の network address と port を二つの名前で宣言する設定は拒否します。port 0 であっても同じ address の二重宣言は拒否します。
+`mixer.sample_rate` は mixer の rate です。`ports`、`strips`、`buses`、`sends` は名前を key にする mapping で、省略すると空になります。native は `null` を省略として扱わず、未知の欄とともに拒否します。
 
-strip は `first_channel` (省略時は 0) と `channels` で連続する範囲を選びます。複数の strip が同じ範囲を受けても構いません。bus は `output_channels` の n 番目に、bus の ch n の割当先を指定します。出口を持たない中間の bus は `output` と `output_channels` を省略します。
+port は `kind: device` または `network` と `input` / `output` の一方または両方、`kind: recorder` と `output` だけ、または `kind: player` と `input` だけを持ちます。strip の `input` と bus の `output` は port の名前を指します。同名の port の input と output は、それぞれ別の設定を持ちます。native は、同じ endpoint と向きの exclusive device の二重 open と、同じ address と 0 以外の UDP port への二重 bind を拒否します。複数の `port: 0` は、それぞれ空いている番号を使えます。
 
-strip と bus の `format` は、`mono` (1 ch)、`stereo` (2 ch、ch 0 が左、ch 1 が右)、`multi-mono` (ch ごとに独立した mono の束) です。省略時は `multi-mono` となり、既存の設定も同じように動きます。形式と ch の数が合わない設定は拒否します。外の口の `format` は sample の形式で、strip と bus の音の形式とは別の値です。
+| 設定する場所 | 欄 |
+|---|---|
+| device の各側 | `device` または `endpoint_id`、`mode`、`sample_rate`、`sample_format`、`buffer_ms` |
+| device の input だけ | 同じ clock の録音 device の `clock_group` |
+| network の各側 | `address`、`port`、`channels`、`sample_rate`、`sample_format`、`buffer_ms`、`max_datagram_bytes` |
+| Recorder の output | `channels` (1〜64)、`directory` |
+| Player の input | `channels` (1〜64) |
+| strip | `direct_outs`、`input`、`first_channel`、`channels`、`layout`、`input_gain_db`、`fader_db`、`mute`、`pan`、`delay_ms`、`inserts`、`eq`、`dynamics` |
+| bus | `channels`、`layout`、`fader_db`、`mute`、`delay_ms`、任意の `output` と `output_channels`、`inserts`、`eq`、`dynamics` |
+| send | `from`、`to`、`gain_db`、任意の `channels` |
 
-send の `from` は `{strip: 名前}` または `{bus: 名前}`、`to` は bus の名前です。`connect` を省略した mono strip から stereo bus への send は、ch 0 を左右へ 0 dB でつなぎます。それ以外の組は、送り元と bus の ch の数が同じ場合だけ、同じ番号の ch を 0 dB でつなぎます。明示する時は `connect: [{source: 0, destination: 1, gain_db: -6}]` の形で、つなぐ組だけを書きます。`connect: []` はどの ch もつなぎません。
+device と network の各側の sample_rate の省略は mixer の rate を使います。明示した 0 は無効です。sample_format は pcm16 / pcm24 / float32 で、省略時は float32 です。buffer は有限の 20〜1000 ms、既定 40 ms です。network の max_datagram_bytes の既定は 1200 です。各側の値は `defaults.<kind>.<input|output>` の値を上書きし、その指定も無ければ native の既定を使います。defaults は sample_format、buffer_ms と、device の mode または network の max_datagram_bytes を受けます。
 
-mono と stereo の strip は `pan` を持ち、有限の -100 (左) から +100 (右)、省略時は 0 (中央) です。multi-mono の strip と bus は PAN を持ちません。YAML で multi-mono に `pan` を書くと、0 でも拒否します。PAN は stereo bus へ送る各 send の、送り先 ch 0 と ch 1 の gain にだけ係数を掛けます。`θ = (pan + 100) / 200 × π/2` として、mono は左 `cos θ`、右 `sin θ` (中央は左右とも約 -3.01 dB)、stereo は左 `min(1, √2 cos θ)`、右 `min(1, √2 sin θ)` (中央は左右とも 0 dB) です。端では反対側が 0 になります。PAN は stereo 以外の bus への send と strip の meter に影響しません。
+利用者は Windows の一覧と完全に一致する名前を `device` に指定するか、一覧が返す Windows の endpoint の ID を `endpoint_id` に指定します。一つの側はどちらか一つだけを受けます。同じ名前の device が複数ある時、native は設定を拒否して候補の ID を返します。開き直す時は、名前で指定した側は名前を探し直し、ID で指定した側は同じ ID だけを開きます。YAML の書き出しは指定した形式を保ちます。device の設定は ch 数を受けず、mixer は指定した mode で device が持つ全 ch を開きます。mode は exclusive / shared で、native の既定は exclusive です。mixer は open の失敗を受けて別の mode を試しません。
 
-`defaults.sample_rate` は mixer の rate です。device と network input は `sample_rate` を上書きでき、境界の変換が公称 rate の違いと clock のずれを一緒に扱います。network output は mixer の rate と clock で、処理した block を sample の位置と期限に従って送ります。同じ clock の出口には、別の clock を回復する変換や buffer の待ちを重ねません。外の口は `buffer_ms` を上書きでき、mixer は 20〜1,000 ms を受け付けます。省略時は 40 ms です。block は各 rate の 4 ms に最も近い整数の frame 数です。
+strip は first_channel (既定 0) と channels で連続する ch を選びます。複数の strip が同じ ch を受けても構いません。bus の output_channels の n 番目は、bus の ch n を渡す出口の ch です。出口を持たない bus は output と output_channels を省略します。ch の番号は 0 から数えます。
 
-network の口は `channels`、`format`、`receive` または `send` を持ちます。`format` は `pcm16`、`pcm24`、`float32`、`max_datagram_bytes` は省略時 1200 です。device の口は `device: 'Windows が示す完全な名前'` を持ち、ch の数を指定しません。device を開く mode で分かった全 ch を使えます。`mode` は `exclusive` または `shared` で、device の値、defaults の値、exclusive の順で選びます。開けない時に別の mode を試すことはありません。
+layout は mono (1 ch)、stereo (2 ch、ch 0 が左)、multi-mono (独立した mono の束) で、既定は multi-mono です。send の from は `{strip: 名前}` または `{bus: 名前}`、to は bus の名前です。channels の各要素は from / to の ch と gain_db を指定します。空の列は ch をつなぎません。channels を省略すると、mono strip から stereo bus は ch 0 を左右へ 0 dB でつなぎ、それ以外の組は同じ ch 数の同じ番号を 0 dB でつなぎます。異なる ch 数の組は明示した対応を使います。
 
-`clock` は `os`、`{input: 名前}`、`{output: 名前}` です。device を選ぶ時は宣言済みの device の口を指定します。省略時は strip の記載順で最初の録音 device を使い、そのような strip が無ければ OS の clock を使います。実行中に clock は変えられません。
+mono / stereo の strip の pan は有限の -100〜100、中央の既定は 0 です。multi-mono の strip と bus は PAN を持ちません。PAN は stereo bus への send の gain に掛かり、mono は等電力、stereo は左右の釣り合いを変えます。mono の中央は左右とも約 -3.01 dB、stereo の中央は左右とも 0 dB です。
 
-strip の処理順は、ch の選択、input gain、strip meter、insert、fader、mute、PAN (mono と stereo だけ)、send です。bus の処理順は、send の足し合わせ、insert、fader、mute、bus meter、出口と send です。bus は input gain を持ちません。`inserts` は `kind` と任意の `name` を持つ順序付きの列です。`kind` は `eq` または `dynamics` で、未知の種類や欄、同じ node の中の重複した名前は拒否します。空の列はそのまま音を通します。
+parser は、`inputs` / `outputs`、`defaults.sample_rate`、`format`、`connect`、ch の組の `source` / `destination` を構成の欄として受け付けず、対象の key を示して拒否します。利用者は、上の表の ports、mixer、sample_format / layout、channels と from / to を使います。
+
+## mixer の音を file に録る
+
+利用者は Recorder の port を宣言し、bus の出口または strip の direct out から録る ch を割り当てます。次の設定は、一つの strip の三つの位置と bus の音を、一つの Recorder の別々の ch に送ります。
+
+```yaml
+mixer: {sample_rate: 48000}
+clock: os
+ports:
+  incoming:
+    kind: network
+    input: {address: 127.0.0.1, port: 0, channels: 1}
+  ISO:
+    kind: recorder
+    output: {channels: 4, directory: recordings}
+strips:
+  voice:
+    input: incoming
+    channels: 1
+    direct_outs:
+      input: {output: ISO, output_channels: [0]}
+      pre_fader: {output: ISO, output_channels: [1]}
+      post_mute: {output: ISO, output_channels: [2]}
+buses:
+  main: {channels: 1, output: ISO, output_channels: [3]}
+sends:
+  mix: {from: {strip: voice}, to: main}
+```
+
+`input` は入口の ch の範囲を選んだ後で input gain の前、`pre_fader` は insert、EQ、dynamics、delay の後で fader の前、`post_mute` は mute の後から音を取り出します。三つを同時に使え、strip と send の音は変えません。`output_channels` の n 番目は strip の ch n を渡す Recorder の ch です。一つの位置は一つの Recorder を指します。
+
+Recorder は mixer の sample rate で、値を範囲の端に揃えずに float32 を書きます。Recorder の output は sample_rate、sample_format、buffer_ms を持たず、clock に選べません。bus は出口を一つ持ちます。同じ mix を再生しながら録る時は、別の bus を作って bus から bus へ送り、その bus を Recorder に割り当てます。
+
+録り始めと停止は [Python](python.md#recorder-の操作)、C ABI / C++、[遠隔の制御の application](control.md#recorder-の操作) から行います。一度に始める複数の Recorder は、同じ mixer の frame から書き始めます。一つの Recorder の全 ch は同じ位置で止まります。宣言だけでは録り始めません。
+
+一回の録音は一つの folder に入り、全 ch がそれぞれ mono float32 WAV を持ちます。つないでいない ch も0を書き、長さを揃えます。file 名は `ch-1` からの番号と、開始時の bus / strip と ch、tap の名前から作ります。一つの Recorder の ch につなぐ bus または strip の tap は一つなので、その名前を一度だけ書き、足し合わせる ch の番号を `+` でつなぎ、3 つ以上続く番号を `~` で縮めます。例えば、64 ch の bus `b` の全 ch を一つの ch に足すと `ch-1_bus-b-0~63.wav`、strip `s` の ch 3 の `pre_fader` は `ch-2_strip-s-3-pre_fader.wav` になります。file 名に入れる bus と strip の名前は 64 byte までにし、全てのつなぎ先は `recording.json` が持ちます。構成と説明の file の ch 番号は0から数えます。通常の WAV は IEEE float の fmt と frame 数を持つ fact を含み、32 bit の大きさの上限を超えた file は閉じる時に RF64 になります。一つの ch の file は分割しません。
+
+folder の `recording.json` は開始時刻、sample_rate、各 ch の file と開始時のつなぎ先、録音中のつなぎ先の変更と frame、0を書いた欠けの位置と長さを持ちます。途中の frame と gap は録音開始からの相対位置です。書き込みが追いつかない時も mixer は音を流し、writer は同じ長さの0で録音の時刻を保ちます。書き込みそのものが失敗した時は、その Recorder の録音だけが止まり、状態に理由と file を閉じられたかを返します。
+
+`recording.json` の `files` は ch ごとの `{channel, name}`、`initial_connections` は同じ順の ch ごとのつなぎ先の配列です。つなぎ先は `kind` (`bus` / `strip`)、`name`、`channel` を持ち、strip では `position` も持ちます。`routing_changes` は `{frame, connections}`、`gaps` は `{frame, frames}` の配列です。`started_at` は時差付きの時刻、`start_frame` は mixer の開始位置、`frames` は書いた frame 数、`reason` は終了の理由です。
+
+bus の出口と direct out は録音中も変更できます。触れる ch は短く0へ下がって戻り、ほかの ch と録音の長さを保ちます。Recorder の ch 数または directory を変える変更と mixer の作り直しは、対象の録音を止めて file を閉じ、状態に理由を残します。録音中か、録っている folder と停止理由は状態であり、構成や YAML の保存には入りません。
+
+C++ の `Mixer::start_recorder(name, recording_name)`、`start_recorders(vector<RecorderStart>)`、`stop_recorder(name)`、`recorder_state(name)` が操作を持ちます。C ABI は `ghidorah_mixer_recorders_start`、`ghidorah_mixer_recorder_stop`、`ghidorah_mixer_recorder_state` を持ち、state の snapshot は `ghidorah_recorder_snapshot_get` で読み、`ghidorah_recorder_snapshot_destroy` で破棄します。Recorder と direct out の構成の struct は mixer の C ABI major 11 を使います。
+
+## file を mixer の入口として流す
+
+Player の port は input だけを持ち、strip はほかの入口と同じように ch の範囲を選びます。宣言しただけの Player と停止中の Player は 0 を流します。
+
+```yaml
+mixer: {sample_rate: 48000}
+ports:
+  take: {kind: player, input: {channels: 2}}
+strips:
+  music: {input: take, first_channel: 0, channels: 2}
+```
+
+利用者は、動かした mixer の `start_player("take", path)` に、Recorder の録音の folder、または一つの WAV / AIFF の file の path を渡します。folder は `recording.json` の ch 番号の順、単体の file は中の ch の順を使います。ch の数は port の宣言と一致する必要があります。Player の input は sample_rate、sample_format、buffer_ms を持たず、mixer の clock に選べません。file の sample rate が mixer と異なる時は、core の rate の変換を一回行い、clock の補正を加えません。
+
+[遠隔の制御の application](control.md#player-の操作) は、REST とブラウザから Player を宣言して流し始め、止め、状態を読みます。ブラウザの簡易 UI は、strip の左に Player の列を常に示し、列の上で Play / Pause、Stop、Loop と seek を受けます。利用者は列の file を開く icon から WAV または AIFF を選んで upload するか、卓の上端の Recordings の一覧から録音を Player に Load して、列の Play で流し始めます。Group start を選んだ複数の停止中の Player は、卓の上端の Start selected players で一度に流し始められます。
+
+WAV は RIFF、RF64、EXTENSIBLE、AIFF は整数の PCM、AIFF-C は `NONE`、`sowt`、`fl32` / `FL32`、`fl64` / `FL64` を受けます。整数の PCM は 16 / 24 / 32 bit、float は 32 / 64 bit です。sample rate は 125〜384000 Hz の正の整数です。圧縮した sample、非整数や特殊値の sample rate、AIFF-C の欠けたまたは未知の FVER、float の種類と bit 数が食い違う file は、理由を返して拒否します。
+
+C++ の操作は `start_player(port, path, loop=false)`、`start_players(vector<PlayerStart>)`、`stop_player(port)`、`player_state(port)` です。`PlayerStart` は port、path、loop を持ちます。一度に指定した Player は、全 ch を同じ mixer の frame から流し始めます。終わりでは既定で止まり、`ended` と停止理由 `end of file` を返します。`loop=true` は頭へ戻って繰り返します。流している Player の再開始は拒否するので、file を替える時は先に止めます。
+
+`PlayerState` は playing、loop、ended、path、reason、sample_rate、start_frame、position_frames、total_frames、gaps を持ちます。sample_rate、position_frames、total_frames は file の rate と frame、start_frame は mixer の frame です。各 gap の frame と frames は、開始後に経過した mixer の frame で、読み込みが間に合わず 0 を流した位置と長さを示します。読み込みが遅れても file の中の位置を進め、遅れて読めた音は流しません。読み込みの失敗は、その Player だけを止めます。状態は構成に入りません。
+
+`pause_player(port)` は位置を保って一時停止し、reason を `paused` とします。同じ path を `start_player` または `start_players` に渡すと、その位置から再開します。`stop_player` は位置を頭へ戻します。EOF で止まった後の Play と、新しい path の Play は頭から流します。一斉の Play は、それぞれの保存した位置から、同じ mixer の frame で再開します。
+
+`seek_player(port, file_frame)` は file の frame で位置を指定し、流しているか一時停止しているかを保ちます。負の位置と全体の長さを超える位置は拒否し、終わりちょうどは受けます。別の Reader を controller で準備する間も旧位置の音を流し、準備後に旧音を 5 ms で下げ、次の mixer の block の先頭から新しい位置の音を 5 ms で戻します。5 ms は構成の変更と同じ長さです。disk の読みと旧 Reader の終了待ちを audio の thread へ入れません。C ABI の追加の口は `ghidorah_mixer_player_pause` と `ghidorah_mixer_player_seek` です。
+
+C ABI は `ghidorah_player_input_config`、`ghidorah_player_port_config` と `GHIDORAH_PORT_PLAYER` で宣言し、`ghidorah_mixer_players_start`、`ghidorah_mixer_player_stop`、`ghidorah_mixer_player_state` で操作します。state の snapshot は `ghidorah_player_snapshot_get` で読み、`ghidorah_player_snapshot_destroy` で破棄します。追加した union の member は既存と同じ大きさで、既存の struct と列挙値を保つため、C ABI の major は 10 のままです。
+
+`ghidorah_player_source_info(path, out)` は、Player と同じ Reader で録音の folder または音の file の header を検査し、`ghidorah_player_source_format` の sample_rate、channels、frames を返します。全ての欄を必ず返し、音を流し始めません。C++ と Python では `player_source_info(path)` が同じ値を `PlayerSourceInfo` として返します。
+
+Player の ch ごとの peak と RMS は、既存の level reader から `GHIDORAH_LEVEL_PLAYER` (Python は `LevelKind.PLAYER`) で読みます。計測する位置は、Player の音を mixer へ渡した後、strip の ch の選択と input gain の前です。strip につながない ch も数え、読む側ごとの間隔で値を返します。
+
+## clock と録音 device の group
+
+clock は `os`、または `{port: 名前, side: input}` / `output` で device を指します。省略時は、strip の記載順で最初の録音 device を使い、そのような strip が無ければ OS を使います。network の出す側は mixer の rate と選んだ clock で block を送ります。device を clock に選んだ mixer は、その device の callback が進んだ分を使い、OS の時刻で送信時刻を決めません。
+
+次の構成は二つの録音 device の clock_group を宣言します。検査は device を開かないので、利用者は実際に mixer を動かす前に device の名前を Windows の一覧から選びます。
+
+```yaml
+mixer: {sample_rate: 48000}
+clock: {port: capture0, side: input}
+ports:
+  capture0:
+    kind: device
+    input: {device: First microphone, sample_rate: 16000, sample_format: pcm16, clock_group: array}
+  capture1:
+    kind: device
+    input: {device: Second microphone, sample_rate: 16000, sample_format: pcm16, clock_group: array}
+strips:
+  first: {input: capture0, channels: 1, layout: mono}
+  second: {input: capture1, channels: 1, layout: mono}
+```
+
+mixer は、同じ clock の group の全 device に同じ clock 補正を掛け、運転中の device 間の遅れの差の動きを 1 sample 未満に保ちます。mixer は開始時の遅れを測って揃える処理を行いません。device の停止と復帰、mixer の作り直しでは、その差が変わることがあります。利用者は同じ clock で動く録音 device にだけ同じ group 名を付けます。clock_group は device の input だけが受け、YAML では空の名前を拒否します。group を指定しない device は独立して clock のずれを吸収します。
+
+## CLAP の insert
+
+利用者は strip と bus の insert に `kind: clap`、`plugin_id`、任意の `path` と `state` を指定します。
+
+```yaml
+inserts:
+  - name: effect
+    kind: clap
+    path: /path/to/effect.clap
+    plugin_id: com.example.effect
+    state: []
+```
+
+`state` は plugin が保存する byte 列で、YAML と REST の JSON では 0〜255 の整数の配列です。空の配列は plugin の初期設定を使います。mixer の構成の読み出しと YAML の書き出しは、その時の plugin の state を返します。native は state 拡張の無い plugin と、main の入出力の ch 数を strip / bus に合わせられない plugin を拒否します。
+
+利用者が path を省くと、mixer は標準の CLAP directory と `CLAP_PATH` から id を探し、選んだ絶対 path を受理した構成に残します。同じ id が複数の file にあれば、mixer は候補の path とともに構成を拒否します。資源を開かない `check` と構成の parse は plugin を読み込まず、file、id、入出力の整合は mixer の生成と構成変更で検査します。
+
+parameter の `name` と path の末尾は CLAP の parameter id の十進文字列です。一覧は `display_name`、範囲、`writable` と plugin の列挙順を示す `order` を持ちます。書けない出力の parameter も同じ一覧で読めます。一覧は plugin の現在値を返します。
+
+C ABI の `ghidorah_parameter_info` は `has_default` / `default_value`、CLAP の flag の値を保つ `clap_flags`、module の階層を表す `module`、現在値の文字列 `value_text`、値ごとの文字列 `value_texts` と `value_text_count` も返します。`value_text` は同じ snapshot の `real_value` を変換した文字列で、変換できない時は NULL です。`value_texts` は `double value` と `const char* text` の組で、`STEPPED` の全整数値が 256 個以下の範囲に限り、変換できた値だけを返します。連続値と大きな範囲の配列は空ですが、現在値の文字列は返します。全ての pointer は snapshot の破棄まで有効です。C++ の `ParameterInfo` は同じ内容を所有し、既定値と現在値の文字列を `std::optional`、値ごとの文字列を `std::vector<ParameterValueText>` で返します。plugin による属性と文字列の rescan は、数値が同じでも parameter の revision に反映されます。
+
+CLAP の insert は `ahead_blocks` に 0〜250 の整数を指定でき、既定は 0 です。0 では mixer の音の thread が同期して処理し、動作中の parameter の変更を次の block で渡します。1 以上では別の thread が処理し、指定した数の block 分だけ遅延が増えます。期限に間に合わない結果の位置は 0 になり、遅れた結果を後の時刻へずらして出しません。mixer は、この遅延と plugin が報告する遅延を合算して、bus が send の音を足す前に道の時刻を揃えます。一覧の `ahead_blocks` は指定した数、`latency_frames` は両方を含む遅延を返します。差分で省いた `ahead_blocks` は現在値を保ち、reset は 0 に戻します。動作中の先行処理の parameter の変更は、対象の道を短く 0 へ下げ、反映してから戻します。
+
+CLAP の insert を持つ mixer のアプリは、mixer の生成、構成変更、state の保存と復元、破棄、plugin の parameter の操作を program の main thread で行います。アプリは同じ thread の loop から `ghidorah_mixer_check` / C++ の `Mixer::check()` を呼び、plugin の main-thread callback、timer、POSIX の file descriptor の通知を処理します。plugin を持たない mixer の controller の操作は、従来どおり直列に行います。
+
+C ABI の `ghidorah_insert_config.clap` は `ghidorah_clap_settings` を指します。利用者は `path`、`plugin_id`、`state` と `state_size`、各 `has_*` を渡します。C++ の `Insert.clap` は `ClapSettings` を持ちます。どちらも同じ構成と差分の省略、reset、削除の決まりを使います。
+
+利用者は `ghidorah_mixer_set_parameter_text(mixer, path, text)` で、CLAP の plugin の表示と同じ単位の文字を書けます。plugin の `text_to_value` が文字を数値に変換し、native は `ghidorah_mixer_set_parameter` と同じ検査と反映を行います。変換を持たない parameter、変換できない文字、範囲を外れる変換結果は、値を変えずに `ghidorah_last_error()` で理由を返します。C++ の口は `Mixer::set_parameter_text(path, text)` です。どちらも plugin の main thread で呼びます。
+
+`ghidorah_parameter_snapshot_accepts_text(snapshot, index, &out)` は、同じ snapshot の行の `value_text` を plugin が変換できた時に `out=1`、それ以外では `out=0` を返します。この追加関数は既存の `ghidorah_parameter_info` の配置を変えません。一覧は変換結果を捨て、値を書きません。callback、表示の文字、またはその文字の変換が無い時と、組み込みの parameter、削除された行では 0 です。C++ の `ParameterInfo.accepts_text` は同じ属性を返します。書けるかどうかは `writable` で別に確かめます。属性の変更は既存の parameter の revision に反映されます。
+
+## C ABI の構成と初期化
+
+C ABI は構成を型を持つ struct と配列で受け、JSON の文字列を構成の受け渡しに使いません。利用者は値と対応する `has_*` に 1 を指定します。`*_init` は native の既定を値に埋めますが、既定を埋めただけの欄の flag は 0 にします。引数で渡した sample rate、port の種類、insert の種類の flag は 1 にします。完全な構成の flag が 0 の欄は native の既定を使い、差分の merge では今の値を保ちます。flag が 1 の false、0、空の配列は明示した値です。新しい entity の必須の欄は、native が最後の構成で検査します。
+
+次の C program は、network port を持つ mixer を作り、完全な構成を読み出してそのまま反映します。program は音声 device を使いません。
+
+```c
+#include <ghidorah/ghidorah.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void check(ghidorah_status status) {
+    if (status != GHIDORAH_OK) {
+        fprintf(stderr, "%s\n", ghidorah_last_error());
+        exit(1);
+    }
+}
+int main(void) {
+    ghidorah_mixer_config config;
+    ghidorah_network_side_config input, output;
+    ghidorah_port_config port;
+    ghidorah_strip_config strip;
+    ghidorah_bus_config bus;
+    ghidorah_send send;
+    uint16_t assignment[] = {0, 1};
+    check(ghidorah_mixer_config_init(48000, &config));
+    check(ghidorah_network_side_config_init(&input));
+    check(ghidorah_network_side_config_init(&output));
+    input.address = output.address = "127.0.0.1";
+    input.channels = output.channels = 2;
+    input.has_address = input.has_port = input.has_channels = 1;
+    output.has_address = output.has_port = output.has_channels = 1;
+    input.port = 0; output.port = 7001;
+    check(ghidorah_port_config_init(GHIDORAH_PORT_NETWORK, &port));
+    port.name = "peer";
+    port.transport.network.input = &input;
+    port.transport.network.output = &output;
+    port.has_input = port.has_output = 1;
+    check(ghidorah_strip_config_init(&strip));
+    strip.name = "voice"; strip.input = "peer"; strip.channels = 2;
+    strip.layout = GHIDORAH_STEREO;
+    strip.has_input = strip.has_channels = strip.has_layout = 1;
+    check(ghidorah_bus_config_init(&bus));
+    bus.name = "main"; bus.channels = 2; bus.layout = GHIDORAH_STEREO;
+    bus.output = "peer"; bus.output_channels = assignment; bus.output_channel_count = 2;
+    bus.has_channels = bus.has_layout = bus.has_output = bus.has_output_channels = 1;
+    check(ghidorah_send_init(&send));
+    send.name = "mix"; send.from.kind = GHIDORAH_NODE_STRIP;
+    send.from.name = "voice"; send.to = "main";
+    send.has_from = send.has_to = 1;
+    config.ports = &port; config.port_count = 1;
+    config.strips = &strip; config.strip_count = 1;
+    config.buses = &bus; config.bus_count = 1;
+    config.sends = &send; config.send_count = 1;
+    config.has_ports = config.has_strips = config.has_buses = config.has_sends = 1;
+    config.clock.kind = GHIDORAH_CLOCK_OS; config.clock.has_kind = config.has_clock = 1;
+
+    ghidorah_mixer* mixer = NULL;
+    ghidorah_configuration_snapshot* snapshot = NULL;
+    ghidorah_apply_result result;
+    check(ghidorah_mixer_create(&config, &mixer));
+    check(ghidorah_mixer_configuration(mixer, &snapshot));
+    const ghidorah_mixer_config* accepted = ghidorah_configuration_snapshot_get(snapshot);
+    check(ghidorah_mixer_apply_configuration(mixer, accepted, 0, &result));
+    if (result != GHIDORAH_CHANGE_UNCHANGED) return 2;
+    const char* yaml = NULL;
+    check(ghidorah_configuration_snapshot_to_yaml(snapshot, &yaml));
+    puts(yaml);
+    ghidorah_configuration_snapshot_destroy(snapshot);
+
+    /* Fixed EQ merges and resets use the same per-parameter presence flags. */
+    ghidorah_eq_parameters eq = {0}, reset_eq = {0};
+    eq.peak1.gain_db = 6; eq.peak1.has_gain_db = 1;
+    reset_eq.peak1.has_gain_db = 1;
+    ghidorah_strip_config edit_strip = {0}, reset_strip = {0};
+    edit_strip.name = reset_strip.name = "voice";
+    edit_strip.eq = &eq; reset_strip.eq = &reset_eq;
+    ghidorah_mixer_config edit = {0}, defaults = {0};
+    edit.strips = &edit_strip; edit.strip_count = edit.has_strips = 1;
+    defaults.strips = &reset_strip; defaults.strip_count = defaults.has_strips = 1;
+    const char* remove_path[] = {"buses", "main", "output"};
+    const char* order_path[] = {"strips"};
+    const char* order[] = {"voice"};
+    ghidorah_configuration_operation operations[] = {
+        {GHIDORAH_OPERATION_MERGE, &edit, NULL, 0, NULL, 0},
+        {GHIDORAH_OPERATION_RESET, &defaults, NULL, 0, NULL, 0},
+        {GHIDORAH_OPERATION_REMOVE, NULL, remove_path, 3, NULL, 0},
+        {GHIDORAH_OPERATION_ORDER, NULL, order_path, 1, order, 1}
+    };
+    check(ghidorah_mixer_apply_patch(mixer, operations, 4, 0, &result));
+
+    ghidorah_statistics_reader* reader = NULL;
+    ghidorah_statistics statistics;
+    check(ghidorah_mixer_statistics_reader(mixer, &reader));
+    check(ghidorah_statistics_reader_read(reader, "peer", GHIDORAH_SIDE_INPUT, &statistics));
+    printf("missing=%llu total=%llu\n", (unsigned long long)statistics.missing_frames,
+           (unsigned long long)statistics.total_missing_frames);
+    ghidorah_statistics_reader_destroy(reader);
+    ghidorah_mixer_destroy(mixer);
+    return 0;
+}
+```
+
+`ghidorah_configuration_snapshot_create` は struct の完全な構成を検査して所有する snapshot を作ります。`ghidorah_configuration_snapshot_from_yaml` / `from_file` も資源を開かずに構成を検査します。snapshot の get が返す全ての pointer は snapshot の破棄まで有効で、利用者はそのまま create / apply_configuration に渡せます。呼び出しに渡す側の struct と pointer は、呼び出しの間だけ借用します。mixer は受け付けた値をコピーします。
+
+`ghidorah_device_input_config_init` / `ghidorah_device_output_config_init` は mode、形式、buffer の既定を埋め、device の名前は利用者が指定します。`ghidorah_channel_gain_init`、`ghidorah_clock_config_init`、`ghidorah_insert_config_init`、`ghidorah_eq_parameters_init`、`ghidorah_dynamics_parameters_init` も対応する既定を返します。利用者は、全ての bool の欄に 0 または 1 を指定します。
+
+## C++ の header で組み立てる
+
+C++ の header は C ABI を包み、構成と読んだ値を所有する型で返します。constructor は渡した値の flag を立てます。利用者が値を直接代入する時は、その値の `has_*` も true にします。空ではない collection は指定した扱いとし、空の collection を明示する時はその `has_*` を true にします。parameter の struct も C と同じ flag を持ちます。次の program は、完全な構成の往復、音を止めない値の反映、作り直しを許すかの選択を示します。
 
 ```cpp
 #include <ghidorah/ghidorah.hpp>
-auto mixer = ghidorah::Mixer::from_file("mixer.yaml");
-auto levels = mixer.level_reader();
-mixer.start();
-mixer.update_strip("voice", {0, -6, false});
-auto stats = mixer.input_statistics("incoming");
-auto values = levels.read();
-mixer.stop();
+#include <iostream>
+#include <variant>
+
+int main() {
+    auto stream = ghidorah::default_stream_config(48000);
+    stream.channels = 2;
+    ghidorah::MixerConfig config(48000);
+    config.clock = {GHIDORAH_CLOCK_OS};
+    config.ports = {{"peer", ghidorah::NetworkPort{
+        ghidorah::NetworkSide{"127.0.0.1", 0, stream},
+        ghidorah::NetworkSide{"127.0.0.1", 7001, stream}}}};
+    ghidorah::Strip strip{"voice", "peer", 0, 2};
+    strip.layout = GHIDORAH_STEREO;
+    strip.has_layout = true;
+    strip.eq = ghidorah::default_eq_parameters(48000);
+    strip.dynamics = ghidorah::default_dynamics_parameters();
+    config.strips.push_back(strip);
+    ghidorah::Bus bus{"main", 2, "peer", {0, 1}};
+    bus.layout = GHIDORAH_STEREO; bus.has_layout = true;
+    config.buses.push_back(bus);
+    config.sends = {{"mix", {GHIDORAH_NODE_STRIP, "voice"}, "main"}};
+
+    ghidorah::Mixer mixer(config);
+    auto accepted = mixer.configuration();
+    if (mixer.apply(accepted) != GHIDORAH_CHANGE_UNCHANGED) return 1;
+    accepted.strips[0].parameters.fader_db = -6;
+    if (mixer.apply(accepted) != GHIDORAH_CHANGE_APPLIED) return 2;
+    ghidorah::MixerConfig edit, defaults;
+    ghidorah::Strip voice("voice"), reset_voice("voice");
+    voice.parameters.fader_db = -9; voice.parameters.has_fader_db = 1;
+    ghidorah::EqParameters eq{}; eq.peak1.gain_db = 6; eq.peak1.has_gain_db = 1;
+    voice.eq = eq; edit.strips = {voice};
+    reset_voice.parameters.has_fader_db = 1; defaults.strips = {reset_voice};
+    mixer.apply_patch({
+        {GHIDORAH_OPERATION_MERGE, edit, {}, {}},
+        {GHIDORAH_OPERATION_RESET, defaults, {}, {}},
+        {GHIDORAH_OPERATION_REMOVE, {}, {"buses", "main", "output"}, {}},
+        {GHIDORAH_OPERATION_ORDER, {}, {"strips"}, {"voice"}}
+    });
+    accepted = mixer.configuration();
+    accepted.sample_rate = 96000;
+    std::get<ghidorah::NetworkPort>(accepted.ports[0].transport).output->stream.sample_rate = 96000;
+    try {
+        mixer.apply(accepted);
+        return 3;
+    } catch (const ghidorah::RebuildRequiredError& error) {
+        std::cout << error.what() << '\n';
+    }
+    if (mixer.apply(accepted, true) != GHIDORAH_CHANGE_REBUILT) return 4;
+    auto reader = mixer.statistics_reader();
+    const auto stats = reader.read("peer", GHIDORAH_SIDE_INPUT);
+    std::cout << stats.total_missing_frames << '\n' << mixer.to_yaml();
+}
 ```
 
-## YAML を使わずに組み立てる
+`MixerConfig` は sample_rate、clock、ports、strips、buses、sends を持ちます。port の transport は DevicePort、NetworkPort、RecorderPort、PlayerPort です。device と network は任意の input / output、RecorderPort は任意の output (RecorderOutput)、PlayerPort は任意の input (PlayerInput) を持ちます。RecorderOutput は channels と directory、PlayerInput は channels を持ちます。NetworkSide は address、port、stream、has_sample_rate を持ちます。既定の NetworkSide は rate を継承し、StreamConfig を渡した constructor は明示した rate を使います。DeviceInput / DeviceOutput は device、任意の sample_rate、sample_format、buffer_ms、mode を持ち、DeviceInput だけが clock_group を持ちます。
 
-```cpp
-ghidorah::MixerConfig config(48000);
-ghidorah::StreamConfig stream{48000, 2, GHIDORAH_FLOAT32, 40, 1200};
-config.network_input("incoming", stream, "0.0.0.0", 7000);
-config.network_output("outgoing", stream, "127.0.0.1", 7001);
-auto eq = ghidorah::default_eq_parameters(48000);
-eq.high_pass.enabled = 1; eq.high_pass.frequency_hz = 80;
-auto dynamics = ghidorah::default_dynamics_parameters();
-dynamics.compressor.enabled = 1;
-dynamics.limiter.enabled = 1;
-ghidorah::Strip strip{"voice", "incoming", 0, 2};
-strip.format = GHIDORAH_STEREO;
-strip.inserts = {{.kind = "eq", .eq = eq}, {.kind = "dynamics", .dynamics = dynamics}};
-config.strip(strip);
-ghidorah::Bus bus{"main", 2, "outgoing", {0, 1}};
-bus.format = GHIDORAH_STEREO;
-config.bus(bus);
-config.sends({{"voice_to_main", GHIDORAH_NODE_STRIP, "voice", "main"}});
-config.clock(GHIDORAH_CLOCK_OS);
-ghidorah::Mixer mixer(config);
-```
+`MixerConfig::from_yaml` / `from_file` と `config.to_yaml()` は資源を開かずに構成を検査します。`Mixer::from_yaml` / `from_file` と `Mixer(config)` は mixer を作り、port を開きます。`mixer.configuration()` と `mixer.to_yaml()` は受理済みの完全な構成を返します。
 
-C ABI の対応する型は `ghidorah_mixer_config`、`ghidorah_strip_config`、`ghidorah_bus_config`、`ghidorah_send` です。`ghidorah_mixer_config_add_*` と `set_sends`、`set_clock` で設定を作り、`ghidorah_mixer_create` に渡します。YAML の入口は `ghidorah_mixer_from_yaml` と `from_file` です。設定は名前と配列をコピーするので、作成後に設定の handle を破棄できます。C++ は C ABI を包む header です。
+## 動いている構成を変える
 
-C ABI と C++ は `ghidorah_audio_format` を使い、`GHIDORAH_MULTI_MONO = 0`、`GHIDORAH_MONO = 1`、`GHIDORAH_STEREO = 2` です。`ghidorah_strip_config`、`ghidorah_bus_config` と C++ の `Strip`、`Bus` は末尾の `format` に形式を受けます。0 初期化と省略は multi-mono になります。`ghidorah_strip_parameters` の末尾の `pan` は既定 0 で、multi-mono では使わない 0 だけを受け付けます。
+| 口 | 完全な構成を反映する操作 |
+|---|---|
+| C ABI | `ghidorah_mixer_apply_configuration(mixer, config, allow_rebuild, &result)` |
+| C++ | `mixer.apply(config, allow_rebuild=false)` |
+| Python | `mixer.apply_configuration(config, allow_rebuild=False)` |
+| REST | `PUT /configuration?allow_rebuild=false` |
 
-これらの C ABI の struct を使う利用側は、新しい header と library に合わせて再 build してください。
+差分は C の `ghidorah_mixer_apply_patch`、C++ と Python の `mixer.apply_patch`、REST の `PATCH /configuration` で渡します。merge と reset は完全な構成と同じ struct を使います。merge は書かない値を保ち、reset は flag が 1 の値を既定へ戻します。reset に渡す値そのものは使いません。send の channels は、merge で省くと保持、空にすると接続なし、reset で指定すると native の既定の対応になります。
 
-insert の `name` は省けます。自動の名前は種類の名前 `eq` / `dynamics` から決め、同じ種類の二つ目からは `eq-2`、`eq-3` のように番号を付けます。明示名の insert も種類ごとの数に含めます。利用者の名前は先に全て確保し、自動名が重なる時は重ならない次の番号を使います。たとえば `[{kind: eq}, {name: eq-2, kind: eq}, {kind: eq}]` の名前は `eq`、`eq-2`、`eq-3` です。名前は strip / bus ごとに決まり、一覧と parameter の path にそのまま現れます。構成を置き換えた時も新しい insert の列から同じ規則で決めます。
+remove と order の path は、名前を分割しない要素の配列です。`["ports", "peer", "output"]` は port の出す側、`["buses", "main", "output"]` は bus の出口と ch の割り当てを外す対象です。insert は親の collection と名前を含めて指します。order は対象の列の全ての名前を一度ずつ持ち、strip または insert の設定値と処理の状態を保ちます。native は操作を渡された順に一つの構成へ当て、最後の構成を一度だけ検査します。完全な構成の書き込みは全体の置き換えであり、一覧から外した entity は残りません。
 
-C ABI は `ghidorah_insert_config.name` が `NULL` または空文字の時、C++ は空の `Insert.name` または `Insert{.kind = "eq"}` の時に名前を省いたものとして扱います。
+native は同じ構成を unchanged、live の反映を applied、必要な作り直しを rebuilt として返します。C ABI の値は UNCHANGED=0、APPLIED=1、REBUILT=2 です。同じ構成は運転と reader を保ちます。native は作り直しを要する変更を、利用者が許した時だけ作り直し、その間は音が止まります。
 
-## EQ と dynamics の設定
+C ABI は、許さない作り直しを拒否する時、status に GHIDORAH_INVALID_ARGUMENT、result に GHIDORAH_CHANGE_REBUILD_REQUIRED=4、last_error に理由を返します。他の拒否の result は GHIDORAH_CHANGE_REJECTED=3 です。C++ は専用の `RebuildRequiredError` (`std::invalid_argument` の派生)、Python は同名の `ValueError` の派生で区別します。呼び手は診断文の言い回しを識別に使いません。
 
-EQ は `high_pass`、`low_shelf`、`peak1`、`peak2`、`high_shelf` の順の 5 帯域です。各帯域は `enabled` と `frequency_hz` を持ち、shelf と peak は `gain_db`、peak は `q` を持ちます。high pass は 12 dB/oct です。既定は全帯域 off、gain は 0 dB、Q は 1、周波数は mixer rate を 600、240、48、12、6 で割った値です。
+native は全体を検査し、受け付けた構成の一部だけを反映しません。新しい資源を開けない時も、native は理由を返して元の mixer を保ち、自動的に作り直しへ切り替えません。mixer の rate と clock の変更も、この作り直しの選択に従います。
 
-Dynamics は `expander`、`compressor`、`makeup`、`limiter` の決まった順で処理します。全 stage は既定で off です。
+live の構成の変更は、変更が触れない音を保ちます。変更が触れる strip と bus は短い時間で 0 に下げ、構成を切り替えた後で戻します。値だけの変更は 5 ms で目標へ移り、構造が同じ物の処理状態を保ちます。呼び出しは準備と受け付けの完了で戻り、音への反映の完了は待ちません。利用者は一つの mixer の controller の操作を直列に行います。
 
-| stage | 欄と既定 |
+## 一覧、値一つの操作、port の状態
+
+CLAP の native GUI は、C ABI の `ghidorah_mixer_open_insert_gui(mixer, kind, node, insert)` と `ghidorah_mixer_close_insert_gui`、C++ の `open_insert_gui(kind, node, insert)` と `close_insert_gui` で開閉します。kind は `GHIDORAH_NODE_STRIP` または `GHIDORAH_NODE_BUS` です。利用者は program の main thread から操作し、同じ thread の loop で `check()` を呼んで window の message を処理します。Windows の desktop に、insert ごとの window を作って plugin の GUI を埋め込みます。GUI の拡張、埋め込み、desktop が使えない時 (Linux を含む) は理由を返して失敗します。insert の一覧の `gui_open` と revision は開閉を示し、構成と YAML は開閉状態を含みません。insert の削除、plugin の restart、mixer の作り直し、停止と破棄で GUI を閉じます。
+
+C++ / Python の `parameters(after_revision=0)` と C ABI の `ghidorah_mixer_parameters` は、entity と parameter の snapshot を返します。revision が 0 なら全体、それ以外なら前の revision から変わった値と削除を示します。snapshot は名前と配列を所有し、mixer の破棄後も値を保ちます。C は `ghidorah_parameter_snapshot_destroy` で snapshot を破棄します。
+
+strip と bus の entity は layout と構成の channels を返します。strip は input と first_channel、bus は output と output_channels を持ち、出口のない bus は空の名前と割り当てを返します。C の ghidorah_entity_info の文字列と ch の配列は snapshot の破棄まで有効です。C++ / Python はそれらを所有する値へ写します。
+
+insert の entity は parent_kind、parent_name、insert_kind、枠内の order を持ちます。parameter は名前、path、REAL / BOOL の型、範囲、端を含むか、目標値、order を持ちます。path は先頭の `/` を持たず、名前を UTF-8 の一要素として percent encode 済みです。利用者は同じ親の insert を order で並べ、同じ entity の parameter を order で並べます。異なる entity の番号は直接比較しません。
+
+strip の parameter の順は input_gain_db、eq の帯域、dynamics の stage、delay_ms、fader_db、mute、PAN がある時の pan です。bus は eq、dynamics、delay_ms、fader_db、mute、send は gain_db と ch の組ごとの gain です。insert の parameter は CLAP plugin が列挙する順です。値は受理した目標値で、移っている途中の係数ではありません。
+
+利用者は C++ の `set_parameter(path, double / bool)`、Python の `set_parameter(path, value)`、C ABI の `ghidorah_mixer_set_parameter` で一つの値を変えます。C は ghidorah_parameter_value に REAL / BOOL と値を入れます。native は、未知の path、型の違い、無効な値を拒否し、設定と revision を保ちます。`update_strip` / `update_bus` は parameter 全体、`update_sends` は send 全体、`update_eq` / `update_dynamics` は指定した strip または bus の固定部品の全設定を変えます。引数は node の種類、名前、parameter で、insert 名を受けません。
+
+`ports()` は port の名前、種類、has_input、has_output の一覧です。C は `ghidorah_mixer_port_count` / `port_at` で同じ情報を読みます。`port_state(name, side)` と `ghidorah_mixer_port_state` は実際の channels、receive_port、device / clock_device の状態を返します。実際の ch 数と port 0 に割り当てた番号は、構成へ書き戻す設定ではありません。`clock()` / `ghidorah_mixer_clock` は、選んだ clock と進んだ frame 数を返します。
+
+## EQ と dynamics
+
+YAML と REST の JSON は、strip と bus の `eq` と `dynamics` に設定を書きます。省略時は全帯域と全 stage が off です。insert の枠は CLAP だけを受け付け、内蔵処理を枠に置く構成は固定欄を示して拒否します。C ABI の `ghidorah_strip_config` と `ghidorah_bus_config` の同名の pointer は NULL なら省略、非 NULL なら既存の parameter struct の `has_*` で指定した欄を渡します。C++ と Python は同名の optional の欄を持ちます。
+
+strip の処理順は、ch の選択、input gain、strip meter、CLAP の insert、EQ、dynamics、delay、fader、mute、PAN、send です。bus の処理順は、send の足し合わせ、CLAP の insert、EQ、dynamics、delay、fader、mute、bus meter、出口と send です。各 node は EQ、dynamics、delay、fader、mute を一つずつ決まった位置に持ち、bus は input gain を持ちません。
+
+insert の列は kind と任意の name を持ちます。名前を省くと、native は clap の種類の名前を使い、同じ種類の二つ目から -2、-3 と番号を付けます。native は明示名を先に確保し、重なる番号を飛ばします。各 strip / bus の枠は独立して名前を決めます。
+
+EQ は high_pass、low_shelf、peak1、peak2、high_shelf の 5 帯域です。各帯域は enabled と frequency_hz、shelf と peak は gain_db、peak は q を持ちます。high pass は 12 dB/oct です。native の既定は全帯域 off、gain は 0 dB、Q は 1、周波数は mixer の rate を 600、240、48、12、6 で割った値です。
+
+low shelf、peak、high shelf の gain は -24 dB 以上 +24 dB 以下、peak の Q は 0.1 以上 10 以下です。native は、帯域の on/off にかかわらず、YAML の読み込み、組み立て、動いている間の変更で範囲の外の値を拒否し、理由を返します。変更を拒否した mixer は元の設定で音を処理し続けます。一覧は同じ範囲と、両端を含む事を返します。
+
+Dynamics は expander、compressor、makeup、limiter の順に処理し、全 stage の既定は off です。
+
+| stage | 設定と既定 |
 |---|---|
 | expander | threshold_dbfs=-60、ratio=2、gate=false、attack_ms=5、release_ms=50 |
 | compressor | threshold_dbfs=-18、ratio=4、attack_ms=10、release_ms=100 |
 | makeup | gain_db=0 |
-| limiter | ceiling_dbfs=-1、release_ms=50。attack は 0 に固定 |
+| limiter | ceiling_dbfs=-1、release_ms=50、attack は 0 |
 
-expander と compressor は各 ch の二乗の 10 ms の平均のうち最大の power を共通の RMS とし、全 ch に同じ gain を掛けます。`gate: true` は無限大の ratio の gate です。ratio の欄には有限の 1 以上を指定します。limiter は最大の peak に応じて先読みせずに動作します。on/off と ceiling の変更は 5 ms で移るため、その間は混合した音が新しい target ceiling を超えることがあります。有効への遷移が終わると target を守ります。有効な limiter は insert の出力を ceiling で制限します。利用者が insert の後の fader を上げたり、bus で複数の音を足し合わせたりすると、mixer の音の値が ceiling を超えることがあります。
+expander と compressor は全 ch の RMS から一つの gain を決め、全 ch に同じ値を掛けます。gate=true は無限大の ratio に相当します。ratio の数値は有限の 1 以上です。limiter は最大の peak に応じ、先読みせずに ceiling を守ります。on/off と ceiling の変更は 5 ms で移り、移行中の混合した音は新しい ceiling を超えることがあります。dynamics の後の fader や bus の足し合わせは、その dynamics の ceiling の後に作用します。
 
-周波数は有限で 0 より大きく Nyquist より小さい値、Q は有限の正の値です。time は有限の 0 以上です。gain と threshold は有限の dB で、makeup の linear gain と limiter の正の float32 ceiling、係数の安定性と表現可能性も検査します。一覧の scalar の範囲は必要条件で、値の組を検査する `Equalizer::prepare` / `Dynamics::prepare` を置き換えません。
-
-C は `ghidorah_eq_parameters_init(rate, &eq)` と `ghidorah_dynamics_parameters_init(&dynamics)` で既定を得ます。`ghidorah_insert_config` の kind に応じた eq または dynamics の pointer を指定し、省略すると同じ既定を使います。settings と名前はコピーされます。
-
-動作中は `Mixer::update_eq(kind, node, insert, parameters)` と `update_dynamics`、C ABI の `ghidorah_mixer_update_eq` / `ghidorah_mixer_update_dynamics` で一つの insert の全設定を変えます。処理の history を保ち、変更する係数や on/off の混合を 5 ms で移します。値の拒否では音と revision を変えません。insert の追加や種類の変更は、mixer を組み立てる時に指定します。
-
-## 実行中の操作と一覧
-
-`update_strip(name, StripParameters)`、`update_bus(name, BusParameters)` は該当する node の parameter 全体を置き換えます。`update_sends(sends)` は send の列全体を置き換えます。空の列は send を全て外します。gain、mute、PAN の左右の係数は 5 ms の間で新しい値へ移ります。不正な更新は音と parameter の一覧を変えません。一度使った send の名前は、その mixer の間、送り元と送り先を保持します。
-
-`inputs()` と `outputs()` は、使われていない宣言済みの口も含め、宣言順で名前と解決済みの stream を返します。C ABI は `ghidorah_mixer_input_count/input_at` と `output_count/output_at` です。C の名前は次の controller 操作まで有効で、C++ と Python はコピーを返します。
-
-`input_settings()` と `output_settings()` は、同じ順で `EndpointSettings` を返します。`kind` は `EndpointKind.NETWORK` または `DEVICE`、`stream` は ch 数、sample rate、sample の形式、buffer_ms、max_datagram_bytes を持ちます。network は `address` と宣言した `port`、device は `device` の名前と `mode` を持ちます。network の入口の `receive_port` は実際に受ける port で、宣言した `port: 0` と区別します。それ以外の口の `receive_port` は 0 です。device の `stream.channels` は開いた結果であり、設定として渡す数ではありません。該当しない文字列と port は空文字と 0、mode は device の時だけ意味を持ちます。
-
-C ABI の `ghidorah_mixer_input_settings_at` と `ghidorah_mixer_output_settings_at` は `ghidorah_endpoint_settings` を返します。件数は従来の input_count / output_count を使います。C の文字列は次の controller 操作まで有効で、C++ と Python は所有する値を返します。選ばれた clock の種類と対象の名前は、既存の `clock()` (`ghidorah_mixer_clock`) で読みます。
-
-`parameters()` は strip、bus、send、insert の entity と、parameter の名前、型、範囲、現在の値、revision を返します。strip は `input_gain_db`、`fader_db`、`mute` と、mono / stereo でだけ `pan`、bus は `fader_db`、`mute`、send は `gain_db` と `channels/<source>/<destination>/gain_db` を持ちます。現在の値は受理した目標値で、ramp の途中の係数ではありません。
-
-strip の entity は、外の入口の名前を `input`、受ける最初の ch を `first_channel`、受ける ch の数を `channels` に返します。ch は 0 から数えます。bus の entity は、出口の名前を `output`、bus の ch ごとの出口の ch を `output_channels` に返します。たとえば `[3, 1]` は、bus の ch 0 を出口の ch 3 へ、bus の ch 1 を出口の ch 1 へ渡します。出口を持たない bus は空の名前と空の割り当てを返します。該当しない entity の欄は空の名前、0、空の割り当てで、bus の `channels` も 0 です。名前の欄は encode せず、構成で指定した名前を返します。
-
-C ABI の `ghidorah_entity_info` は、`input` と `output` を `const char*`、`first_channel` と `channels` を `uint16_t`、`output_channels` を `const uint16_t*` と `output_channel_count` (`uint32_t`) で返します。割り当てが空の時は pointer が `NULL`、長さが 0 です。文字列と配列は snapshot の破棄まで有効です。C++ の `EntityInfo` は名前を `std::string`、割り当てを `std::vector<std::uint16_t>` にコピーし、snapshot と mixer の破棄後も保持できます。動いている構成の入口や出口だけを変えた時も、その entity が新しい revision を持ち、`parameters(previous.revision)` に現れます。
-
-strip と bus の entity は `format` に同じ `ghidorah_audio_format` の値を返します。send と insert の `format` は 0 で、その種類では意味を持ちません。形式だけを変えた時も entity の revision を更新します。PAN を持たない形式へ変えると PAN の除去を通知し、mono / stereo に変えると既定 0 の PAN を持たせられます。
-
-insert の entity は `insert_kind`、`parent_kind`、`parent_name` を持ちます。別の node で同じ insert 名を使えます。insert の parameter の local な name は `high_pass/frequency_hz` や `compressor/ratio`、path は `strips/voice/inserts/eq/high_pass/frequency_hz` などです。
-
-entity と parameter は `order` も持ちます。C ABI は `uint32_t`、C++ は `std::uint32_t` です。配列自体は従来の path 順で返します。同じ `parent_kind` と `parent_name` を持つ insert を `order` の小さい順に並べると、その親の insert 枠の処理順になります。番号は枠の中で 0 から数えます。insert 以外の entity の番号は 0 で、異なる strip や bus の順を表しません。
-
-parameter の `order` は、同じ entity の中で 0 から数えます。EQ は high pass、low shelf、peak1、peak2、high shelf の順で、各帯域では enabled、frequency、gain、Q のうち存在する欄をこの順で返します。dynamics は expander、compressor、makeup、limiter の順です。expander と compressor の中は enabled、threshold、ratio、gate、attack、release のうち存在する欄、makeup は enabled と gain、limiter は enabled、ceiling、release の順です。strip は input gain、fader、mute、PAN (mono と stereo だけ) の順に 0、1、2、3、bus は fader、mute の順に 0、1 とします。send は gain が 0、続く ch の組の gain は送り元 ch と送り先 ch の番号順です。parameter の番号を insert の枠の番号と直接比較しません。
-
-`reconfigure` で insert の順だけを変えた時も、変更した insert の entity が新しい revision を持ち、差分に現れます。insert の中の parameter の順と値が同じ時は、parameter の差分は空です。以前の snapshot は以前の番号を保持します。
-
-各 parameter の `path` は `strips/voice/fader_db`、`buses/main/mute`、`sends/voice_to_main/channels/0/0/gain_db` などの名前の階層です。`name` は従来の local な名前を保ちます。`Mixer::set_parameter(path, double)` と `set_parameter(path, bool)` は、その一覧にある一つの値を変えます。C ABI は型と値を持つ `ghidorah_parameter_value` を `ghidorah_mixer_set_parameter` に渡します。知らない path、型の違う値、無効な値は、設定と revision を変えずに拒否します。send の有無は `update_sends` で変えます。
-
-path は先頭の `/` を持ちません。名前は UTF-8 の一つの path の要素として percent encode し、名前に含む `/` と `%` も encode します。REST の application は一覧の path に `/` を付けて使えます。範囲の端を含むかは `minimum_inclusive` と `maximum_inclusive` で示します。
-
-次に `parameters(previous.revision)` を読むと、前回以降に変わった値と、外した send の `removed` の記録を得られます。同じ parameter の複数の変更は最新値へまとめます。各読み手は自分の revision を保持します。callback は使いません。音の処理を読み手や Python の GIL の待ちから切り離し、読み手ごとに間隔を選ぶためです。C ABI の snapshot は `ghidorah_mixer_parameters` で作り、`ghidorah_parameter_snapshot_*` で読み、destroy で破棄します。
+native は、周波数が有限で 0 より大きく Nyquist より小さい事、EQ の gain と Q が上の範囲内である事、time が有限で 0 以上である事を検査します。native は gain と threshold の有限性、係数の安定性、float32 による表現も検査します。利用者は一覧の範囲を使って値を選び、native は組全体の有効性を判断します。
 
 ## meter、統計、device の復帰
 
-各 LevelReader は、登録した後、または前回読んだ後に記録した音を独立して数えます。strip、send、bus、output の名前と ch ごとに peak と RMS (dBFS)、sample 数、出口の超過数と運転開始からの累計を返します。strip meter は input gain の後・insert の前、send meter は gain と PAN の係数の後・足し合わせの前、bus meter は insert・fader・mute の後です。PCM は出口で一度だけ範囲の端に揃え、float32 は超過した値もそのまま出します。無音の時と、前回読んだ後に音を記録していない時は、peak と RMS が `-inf` になります。
+LevelReader は登録後または前の読みの後の音を、読み手ごとに独立して数えます。各読みは strip / send / bus / output と ch ごとに peak と RMS (dBFS)、samples、exceeded_samples、total_exceeded_samples を返します。strip meter は input gain の後・insert、EQ、dynamics、delay の前、send meter は gain と PAN の後・足し合わせの前、bus meter は insert・EQ・dynamics・delay・fader・mute の後です。native の無音は -inf で、samples=0 は前の読みから音を記録していない事を示します。
 
-`input_statistics(name)` と `output_statistics(name)` は欠けた frame の数、network input の遅い packet の数、揺れを吸収できる幅 (ms)、`device` と `clock_device` の状態を返します。device の状態は名前、理由、`unavailable` を持つ所有する値です。
+C は `ghidorah_mixer_level_reader`、`ghidorah_level_reader_count` / `read`、`ghidorah_level_reader_destroy` を使います。C++ / Python は `level_reader()` と reader の `read()` を使います。利用者は mixer を作り直した後、新しい運転の level reader を取り直します。以前の reader は以前の運転の記録を保持し、安全に破棄できます。
 
-入力の幅は、変換が実際に使う layout と入力の frame の単位から求めます。独立した clock の出口も、変換の入力となる mixer の frame の単位で、buffer から固定の上乗せを引きます。再生 device の出口は、開いた backend が一度に求める frame の数を、短い callback に分ける前に使います。差が負になる時は 0 ms を示します。mixer と同じ clock の出口は変換の固定の上乗せを持たないので、幅はその出口の `buffer_ms` です。
+StatisticsReader は port と向きごとに、missing_frames / late_packets の増分、total_missing_frames / total_late_packets の累計、jitter_margin_ms、device / clock_device の停止と理由を返します。増分は登録後、またはその読み手の同じ port と向きの前の読みの後からの値です。C は `ghidorah_mixer_statistics_reader` と `ghidorah_statistics_reader_read` / `destroy`、C++ / Python は `statistics_reader()` と `read(name, side)` を使います。各累計は現在の counter の履歴の値です。port の資源や入力の read view の live の交代でも、counter は独立して 0 から数え始めます。native の reader はその履歴の交代を識別し、交代した counter だけを 0 を基準に読み、保った履歴の前回値を保ちます。古い履歴の未読の値は新しい履歴へ繰り越しません。各 reader は他の reader の増分を消費しません。
 
-device が止まっても、残る device の callback で mixer は動作を続けます。止まった入力は無音、止まった出力は捨て読みとし、同じ名前と mode での復帰を試みます。clock の device が止まった間は network へ送らず、復帰した後の callback から新しい stream を始めます。device の全 ch が変わった時は復帰を待ち、異なる ch の数で使う場合は Mixer を作り直します。
+network の入口は、宣言した ch の数、sample rate、sample の形式、block の長さと違う packet を音に使いません。C は `ghidorah_protocol_receiver_format_mismatch_statistics`、`ghidorah_mixer_port_format_mismatch_statistics` または `ghidorah_statistics_reader_format_mismatch_read` で `ghidorah_protocol_format_mismatch_stats` を得ます。既存の C の状態と統計の struct の配置は変わりません。C++ と Python は受け手の統計、port の状態、統計の読みの `format_mismatch` に同じ値を返します。`packets` は受け手の現在の履歴の累計で、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。fragment と重複は datagram ごとに数え、不正な packet は数えません。C と C++ の `received` は不一致を受けるまで 0、Python は `None` です。network の入口以外では、累計と形式の数値は 0 です。
 
-mixer の network input と独立の Receiver は、受けている stream の有効な音の packet が `buffer_ms` より長く届かない時、次に届いた stream を受け直します。送り手の address と port が変わっても受け直します。受け直した音は buffer の長さの遅延で出し、確定した欠けを後から差し替えません。有効な packet が届いている間は、別の stream を受けません。最初の packet の到着が遅れた時も、その後の音を受け、変換の比の範囲で未読の量の時間平均を buffer の長さへ近づけます。
+device が停止前と違う ch の数で戻ると、その device は mixer を作り直すまで止まったままです。名前、停止前と復帰時の ch の数、作り直す必要を、状態の理由と log に示します。ch の数が元に戻っても自動で復帰させません。録音の音は 0、再生へ渡す音は捨て、他の strip と bus の音は処理し続けます。
 
-作成時は口を開き、`start()` で callback と worker を始めます。`stop()` は全 callback と thread を join して socket を閉じます。stop 後の start は新しい運転を作り、以前の meter reader は以前の運転の値を保持します。controller 操作は呼び手で直列化してください。独立した meter reader は音と並行して読めます。
+利用者は statistics の読みを controller の操作と直列にし、独立した level reader は音と並行して読めます。mixer の破棄後の statistics の読みは理由付きで拒否されます。利用者が取得済みの構成、snapshot、測定値は、その後も自分の値を保ちます。
 
-## 動いている構成を変える
+mixer は、異なる公称 rate と clock の外の音との間で sample rate と clock のずれを一緒に変換します。buffer は、補間が先読みした後に残る未読量の時間平均の目標です。mixer は、届かなかった音の位置を 0 として時刻を保ち、後から届いた音で差し替えません。network の受け手は、buffer より長く有効な packet が来なかった時、次の stream を送り手の address と port を問わず受け直します。
 
-C ABI の `ghidorah_mixer_reconfigure(mixer, config)` と、C++ の `Mixer::reconfigure(config)` は、変更後の構成全体を既存の組み立ての型で受けます。strip と bus の追加・削除と ch 数と音の形式、strip の外の入口と ch の範囲、bus の出口と ch の割り当て、insert の追加・削除・並びを変えられます。
+device が止まっても mixer は他の音を続け、止まった入力は無音、出力は捨て読みとして扱います。mixer は同じ名前と mode の device の復帰を試み、clock の device が止まった間は network の出口へ送りません。device の全 ch 数が変わった時は復帰を待ち、異なる数を使うには構成から mixer を作り直します。
 
-```cpp
-// replacement は変更後の外の口、strip、bus、send、insert の全体を持つ。
-ghidorah::MixerConfig replacement(48000);
-replacement.network_input("incoming", stream, "0.0.0.0", 7000);
-replacement.strip({"voice", "incoming", 0, 2});
-replacement.bus({"main", 2});
-replacement.sends({{"voice_to_main", GHIDORAH_NODE_STRIP, "voice", "main"}});
-mixer.reconfigure(replacement);
-```
+mixer の作成は port を開き、start は callback と worker を開始し、stop は全 callback と thread を止めて socket を閉じます。stop 後の start は新しい運転を作ります。C は destroy、C++ は型の破棄、Python は close または with の終了で mixer を破棄します。
 
-mixer は渡された構成をコピーします。同じ名前の物も、parameter、send の有無、gain の表を渡した構成の値で置き換えます。今の値を残す時は、parameter の一覧を読み、渡す構成の値を揃えてください。値だけを変える時は既存の parameter の変更と同じ 5 ms で移ります。構造が変わった strip と bus は 5 ms で 0 へ下げ、block の境界で構成全体を切り替え、5 ms で戻します。変えた strip を受けるだけの bus は下げず、その bus が受ける他の strip の寄与を保ちます。新しい入口の音は、届くまで 0 です。
+## 内蔵の delay
 
-呼び出しは、新しい device と network の口を開いて開始し、検査と準備が成功して、構成全体の反映を受け付けた時点で戻ります。音への反映の完了を待ちません。続けて渡した構成と parameter の変更は受け付けた順に扱います。同じ名前で構造を変えない物について、mixer は変換と insert の処理状態、進行中の ramp、各 reader が前に読んだ後の計測値を保持します。追加・削除した物と parameter の変化は、既存の `parameters(after_revision)` の一つの revision で取得できます。controller の呼び出しは直列に実行してください。
+strip と bus は `delay_ms` に、全ての ch を同じだけ遅らせる時間を ms で指定します。範囲は 0〜3000 ms、既定は 0 ms です。native は有限でない値と範囲の外の値を拒否し、元の構成を保って理由を返します。mixer は時間を sample rate で最も近い整数の frame 数に直します。0 ms は音を変えず、delay の途中で絶対値が 1 を超える float32 の値も保ちます。
 
-mixer は設定 file と同じ決まりで構成全体を検査します。音の形式と ch の数の不一致、不正な gain の表、bus の輪、出口の ch の重なり、外の口の二重宣言、重複した名前を含む構成は拒否します。mixer の sample rate と clock は変えられません。clock の外の口の削除、clock device の mode や stream の変更も拒否します。automatic の構成を渡しても、clock を strip の新しい並びから選び直しません。
+mixer は dynamics の後、fader と mute の前に delay を置き、send と出口には delay の後の音を渡します。strip の meter は delay の前、bus の meter は delay の後を測ります。plugin の遅延を揃える処理は、この意図した delay の時間差を消しません。
 
-新しい口の open または start に失敗した時、mixer は今回準備した口を片付け、元の構成で音を流し続けます。C ABI は `ghidorah_status` と `ghidorah_last_error()`、C++ は `std::invalid_argument` または `std::runtime_error` で理由を返します。device の理由には外の口の名前、device の名前、mode、backend の理由が入ります。元の口は構成の反映を終えるまで閉じません。同じ device の mode を変える変更は、その device を二つ同時に開けない時は拒否します。その場合、clock 以外の device は一度外す変更と、異なる mode で足す変更の二回に分け、最初の変更が反映されて device が閉じた後に足してください。
+動作中の時間の変更では、mixer は該当する経路を 5 ms で 0 へ下げ、新しい buffer が満たされた後に 5 ms で戻します。時間を変えない経路は、strip の並べ替えや別の strip の追加でも、delay に溜めた音を保ちます。
 
-## YAML への保存と mixer の置き換え
+入力や insert などの構成を替える時も、mixer は対象の音を 5 ms で 0 へ下げます。mixer は変更前と後の音の境目が plugin の遅延と delay を通り終えるまで 0 を保ち、その後に一つの 5 ms の fade で戻します。構成変更が触れない経路は、この待ち時間にも音を流し続けます。
 
-`mixer.to_yaml()` は、受理済みの構成と parameter の設定値を YAML の文字列にします。mixer の sample rate、選ばれた clock、未使用の物も含む外の入口と出口、strip、bus、send、insert と、その名前、音の形式、割り当て、処理順、設定値を持ちます。insert の名前は確定した名前、network の入口の port は宣言した値です。計測値、buffer の中身、音の frame の位置、device の ch 数は書きません。同じ外の資源を使える環境で読み直すと同じ設定を作れます。
-
-`MixerConfig.from_yaml(text)` と `MixerConfig.from_file(path)` は、外の口を開かずに YAML を検査して所有権を持つ構成を返します。構成自体も `config.to_yaml()` で書き出せます。
-
-```python
-saved = mixer.to_yaml()
-replacement = ghidorah.MixerConfig.from_yaml(saved)
-mixer.replace(replacement)
-# 文字列または file を直接渡す形もある。
-mixer.replace_yaml(saved)
-mixer.replace_file("recall.yaml")
-```
-
-`replace` は新しい運転を作り、sample rate、clock、外の口も渡した構成のとおりに置き換えます。動いていた mixer は新しい構成で動き、開始していなかった mixer は開始しません。作り直す間、音は止まります。YAML と構成の検査は、元の音を止める前に行います。同じ exclusive device や受信 port を新しい mixer が使えるように、元の I/O を一時停止してから新しい I/O を開きます。
-
-新しい口の open / start が失敗した時は、新しく開いた口を全て閉じてから元の I/O を復旧し、理由を返します。元の mixer の処理状態、parameter、revision、既存の level reader を保持し、network の入口は元の実際の port に戻します。新しい構成の受理に成功した時は、新しい運転の計測を読むために level reader を取り直してください。以前の reader は以前の運転の記録を保持し、安全に破棄できます。
-
-C ABI の読み込みは `ghidorah_mixer_config_from_yaml` / `ghidorah_mixer_config_from_file`、書き出しは `ghidorah_mixer_to_yaml` / `ghidorah_mixer_config_to_yaml`、置き換えは `ghidorah_mixer_replace` です。書き出した文字列は mixer または config が所有し、次の controller 操作または破棄まで有効です。C++ と Python は文字列をコピーします。controller 操作は、他の controller 操作と同じく直列に行ってください。既存の関数、struct、DLL の major は変えていません。
+C ABI の `ghidorah_strip_parameters` と `ghidorah_bus_parameters` は `delay_ms` と `has_delay_ms` を持ちます。この struct の変更で mixer の C ABI major は 8 になります。C++ は同じ struct を `StripParameters` と `BusParameters` として包みます。完全な構成の読み出しと YAML は時間を保ち、差分で省くと今の時間を保ち、reset は 0 ms に戻します。

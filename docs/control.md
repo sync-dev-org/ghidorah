@@ -1,263 +1,303 @@
-# ブラウザと program から mixer を操作する
+# ブラウザ、REST と WebSocket から mixer を操作する
 
-遠隔の制御の application `ghidorah-control` は、ghidorah の mixer と FastAPI の server を同じ process で動かします。利用者は、ブラウザの簡易 UI と REST で parameter を変え、WebSocket で音の大きさと値の変化を受け取れます。
+遠隔の制御の application `ghidorah-control` は、ghidorah の mixer と FastAPI の server を同じ process で動かします。利用者は REST とブラウザから値と構成を変え、WebSocket から値の変化と計測を受け取れます。
 
 ## 起動する
 
-利用者は [install の手順](install.md) に従って、同じ Release の `ghidorah` と `ghidorah_control` の wheel を Python 3.12 の環境に入れます。下の YAML の例を `mixer.yaml` に保存し、その環境で実行してください。
+利用者は [install](install.md) に従って、同じ Release の ghidorah-protocol、ghidorah、ghidorah-control の wheel を Python 3.12 以上の環境に入れます。次の YAML を `mixer.yaml` に保存し、`python -m ghidorah_control mixer.yaml` で起動します。
 
-```sh
-python -m ghidorah_control mixer.yaml
+```yaml
+mixer: {sample_rate: 48000}
+clock: os
+ports:
+  peer:
+    kind: network
+    input: {address: 127.0.0.1, port: 0, channels: 2}
+    output: {address: 127.0.0.1, port: 7001, channels: 2}
+strips:
+  voice:
+    input: peer
+    channels: 2
+    layout: stereo
+    eq: {high_pass: {enabled: true, frequency_hz: 80}}
+    dynamics: {}
+buses:
+  main:
+    channels: 2
+    layout: stereo
+    output: peer
+    output_channels: [0, 1]
+    eq: {}
+    dynamics: {}
+sends:
+  mix: {from: {strip: voice}, to: main}
 ```
 
-起動時に application が YAML から mixer を作って開始し、Ctrl-C で mixer を止めて破棄します。server の process は一つで動かしてください。
-
-ブラウザで `http://127.0.0.1:8000/` を開きます。別の host から操作する時は待ち受ける address を指定します。
+利用者はブラウザで <http://127.0.0.1:8000/> を開きます。別の host から接続する時は、待ち受ける address を指定します。
 
 ```sh
 python -m ghidorah_control mixer.yaml --host 0.0.0.0 --port 8080 --interval-ms 100
 ```
 
-既定の address は `127.0.0.1`、port は `8000`、WebSocket の読取りの間隔は `100` ms です。`--interval-ms` は有限の正の数を受け付けます。application は認証を持たないため、利用者は制御を許す network の範囲で application を守ってください。
+application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 ms です。interval-ms は有限の正の数を受けます。application は起動時に mixer を開始し、Ctrl-C で止めて破棄します。利用者は server を一つの process で動かし、認証を持たない application を制御を許す network の範囲で守ります。
 
-## insert を持つ設定の例
-
-次の YAML は、network の入口から strip と bus を経由して network の出口へ音を送ります。strip と bus はそれぞれ EQ と dynamics を持ち、insert の名前を省き、異なる親で同じ自動名を使っています。
-
-```yaml
-defaults: {sample_rate: 48000, buffer_ms: 40}
-clock: os
-inputs:
-  incoming: {receive: {address: 127.0.0.1, port: 7000}, channels: 2, format: float32}
-outputs:
-  outgoing: {send: {address: 127.0.0.1, port: 7001}, channels: 2, format: float32}
-strips:
-  voice:
-    input: incoming
-    channels: 2
-    format: stereo
-    pan: 0
-    inserts:
-      - kind: eq
-        high_pass: {enabled: true, frequency_hz: 80}
-      - kind: dynamics
-        compressor: {enabled: true, threshold_dbfs: -18, ratio: 4, attack_ms: 10, release_ms: 100}
-buses:
-  main:
-    channels: 2
-    format: stereo
-    output: outgoing
-    output_channels: [0, 1]
-    inserts:
-      - {kind: eq}
-      - kind: dynamics
-        limiter: {enabled: true, ceiling_dbfs: -1, release_ms: 50}
-sends:
-  voice_to_main: {from: {strip: voice}, to: main}
-```
-
-名前を省くと、insert は `eq`、`dynamics` のような自動名を持ちます。同じ親の二つ目の EQ は `eq-2` です。明示名との重なりと種類ごとの数え方は [mixer の文書](mixer.md) に記載しています。
-
-EQ と dynamics の帯域、stage、値の範囲と音の処理の順は、[mixer の文書](mixer.md) を参照してください。
-
-mono / stereo の strip は `pan` を -100〜100 で受け、stereo bus への音の左右の位置を変えます。省略時は中央の 0 です。
-
-### mono、stereo、multi-mono と PAN を試す
-
-利用者は次の YAML を `demo.yaml` に保存し、`python -m ghidorah_control demo.yaml` で起動できます。MIC は AUX へ送り、AUX は自分の出口へ渡すとともに MAIN へ送ります。MAIN の出口は localhost の UDP port 7001、AUX の出口は port 7002 です。
-
-```yaml
-defaults: {sample_rate: 48000, buffer_ms: 40}
-clock: os
-inputs:
-  incoming: {receive: {address: 127.0.0.1, port: 0}, channels: 2, format: float32}
-outputs:
-  outgoing: {send: {address: 127.0.0.1, port: 7001}, channels: 2, format: float32}
-  auxiliary: {send: {address: 127.0.0.1, port: 7002}, channels: 2, format: float32}
-strips:
-  MIC:
-    input: incoming
-    channels: 1
-    format: mono
-    pan: -50
-    inserts: [{kind: eq}, {kind: dynamics}, {kind: eq}]
-  MUSIC: {input: incoming, channels: 2, format: stereo, pan: 25}
-  STEMS: {input: incoming, channels: 2, format: multi-mono}
-buses:
-  AUX: {channels: 2, format: stereo, output: auxiliary, output_channels: [0, 1]}
-  MAIN: {channels: 2, format: stereo, output: outgoing, output_channels: [0, 1]}
-sends:
-  mic: {from: {strip: MIC}, to: AUX, gain_db: -6}
-  music: {from: {strip: MUSIC}, to: MAIN, gain_db: -6}
-  stems: {from: {strip: STEMS}, to: MAIN, gain_db: -6}
-  aux_to_main: {from: {bus: AUX}, to: MAIN}
-```
-
-## REST で読み書きする
+## REST の口
 
 | method | path | 操作 |
 |---|---|---|
-| GET | `/parameters` | entity と parameter の一覧、revision を読む |
-| GET | 一覧の parameter の `path` | 一つの parameter を読む |
-| PUT | 一覧の parameter の `path` | `{"value": 値}` で一つの値を変える |
-| GET | `/sends` | 現在の send の定義の列を読む |
-| PUT | `/sends` | send の定義の列をまとめて置き換える |
-| GET | `/configuration` | 現在の構成と、宣言済みの入口・出口を読む |
-| PATCH | `/configuration` | 名前を指定した構成の変更を一度に反映する |
-| GET | `/statistics` | 外の入口と出口の統計と device の状態を読む |
-| GET | `/configuration.yaml` | 現在の設定を ghidorah.yaml として download する |
-| PUT | `/configuration.yaml` | UTF-8 の YAML を body で渡し、mixer を置き換える |
+| GET | `/parameters` | native の entity、parameter、port の一覧と revision を読む |
+| GET | 一覧の parameter の path | 値一つを読む |
+| PUT | 一覧の parameter の path | `{"value": 値}` を反映して受理した値を返す |
+| GET / PUT | `/sends` | send の接続の list を読む / 全て置き換える |
+| GET | `/configuration` | 受理済みの完全な構成を読む |
+| PUT | `/configuration?allow_rebuild=false` | 完全な構成を渡し、反映の結果を読む |
+| PATCH | `/configuration?allow_rebuild=false` | 構成の差分の操作を一括で渡す |
+| GET | `/players`、`/players/<port>` | Player の一覧、または一つの Player の状態を読む |
+| POST | `/players/start`、`/players/<port>/start` | 複数、または一つの Player を流し始める ([Player の操作](#player-の操作)) |
+| POST | `/players/<port>/stop` | 一つの Player を止める |
+| POST | `/players/<port>/pause` | 一つの Player の位置を保って一時停止する |
+| POST | `/players/<port>/seek` | `position_frames` で file の中の位置を変える |
+| POST | `/players/<port>/upload?filename=...` | 音の file を upload して、流す物の情報を返す |
+| GET | `/player-sources` | 宣言済みの Recorder の録音を新しい順に読む |
+| GET | `/recordings/zip?port=...&name=...` | 一回の録音の全 file を ZIP として download する |
+| GET | `/configuration.yaml` | 受理済みの構成を YAML として download する |
+| PUT | `/configuration.yaml` | UTF-8 の YAML を反映する |
+| GET | `/statistics` | port と向きごとの状態と統計の累計を読む |
 
-application は、native が返す `EntityInfo.path` と `ParameterInfo.path` の先頭に `/` を付けて HTTP の path にします。名前に日本語、空白、`/`、`%` が含まれる場合も、一覧の `path` は encode 済みです。program はその `path` をそのまま URL に使ってください。
+### 完全な構成を読み書きする
 
-entity の行は、strip の入口の名前 `input`、最初の ch `first_channel`、ch の数 `channels` と、bus の出口の名前 `output`、ch ごとの出口への割り当て `output_channels` を持ちます。出口を持たない bus は `output: ""` と `output_channels: []` を返します。該当しない欄は空文字、0、空配列です。`channels` は strip の入力範囲にだけ使い、bus の行では 0 です。REST と WebSocket は同じ欄を返し、動いている構成を変えた後は、library の一覧から新しい値を読みます。名前の欄は元の文字列で、`path` だけを percent encode します。
+CLAP の insert は `kind: "clap"`、`plugin_id`、任意の `path` と `state` を持ちます。JSON の state は 0〜255 の整数の配列で、GET はその時の plugin state を返します。parameter の path は末尾に CLAP の parameter id を使い、一覧は `display_name` と `writable` を返します。ブラウザの + Inserts は CLAP の追加、path と id の設定、並べ替え、削除を受け、insert の子の window は表示名と書けるかどうかに従って parameter を示します。
 
-strip と bus の entity は `format` に `"mono"`、`"stereo"`、`"multi-mono"` を返します。send と insert は `format: ""` です。形式だけが変わった時も entity の差分を送り、PAN が使えなくなった strip には PAN の除去を通知します。
+利用者は `/strips/<名前>/inserts/<名前>/gui` または `/buses/<名前>/inserts/<名前>/gui` に `PUT {"open": true}` を送り、native GUI を開きます。`false` は閉じる操作です。応答は insert の entity で、`gui_open` が開閉状態を示します。GET /parameters と WebSocket の parameters も、GUI の開閉を revision の変化として返します。GUI は server が動く Windows の desktop に insert ごとの window として開きます。GUI の拡張、埋め込み、desktop が使えない時 (Linux を含む) は 422 と理由を返します。ブラウザの insert の子の window は Open native GUI と Close native GUI、開閉状態、失敗の理由を示します。開閉状態は構成と YAML に書き出しません。
 
-entity と parameter の行には整数の `order` もあります。一覧自体は path 順を保ちます。同じ親の insert を `order` で並べると、insert 枠の処理順になります。parameter は同じ entity の中で `order` を比較し、EQ の帯域や dynamics の stage の処理順に並べられます。番号はそれぞれ 0 から数え、異なる entity の parameter の番号は直接比較しません。insert の並びだけを変えた時も、WebSocket は変更した insert の entity と新しい番号を差分で送ります。
+REST の parameter と WebSocket の `parameters` の通知は、plugin の `default_value`、CLAP の flag の整数値 `clap_flags`、module の階層を表す `module`、現在値の文字列 `value_text`、`{"value": 数値, "text": 文字列}` の配列 `value_texts` を返します。`value` と `value_text` は同じ native snapshot の値です。文字列を得られない時は `value_text=null` とし、数値を保ちます。`value_texts` は、全整数値が 256 個以下の `STEPPED` の範囲で、文字列を得られた値だけを持ちます。連続値と大きな範囲は空の配列です。plugin が数値を変えずに属性や文字列を変えて rescan を求めた時も、同じ WebSocket の通知が変化した parameter を運びます。これらの欄は plugin の情報を表し、部品の種類を返しません。
 
-strip の parameter の順は input gain が 0、fader が 1、mute が 2、PAN がある時は PAN が 3 です。bus は fader が 0、mute が 1 です。send は全体の gain が 0、続いて送り元と送り先の ch の順に ch の組の gain が並びます。insert 以外の entity の `order` は 0 で、entity 同士の処理順を示しません。EQ は high pass、low shelf、peak1、peak2、high shelf の順に、帯域内で enabled、frequency、gain、Q を並べ、持たない値を省きます。dynamics は expander、compressor、makeup、limiter の順です。各 stage は enabled、threshold、ratio、gate、attack、release のうち持つ値を並べ、makeup は enabled、gain、limiter は enabled、ceiling、release を並べます。
+ブラウザは insert の順だけを変える時、`PATCH /configuration` の order 操作を使います。この操作は、編集画面を開いた時の state を復元せず、動作中の plugin の設定と処理の状態を保ちます。
 
-上の設定では、次のような path が一覧に現れます。
+遠隔の制御の application は mixer の操作を ASGI の loop に集め、同じ loop から `check()` を周期的に呼びます。CLAP の insert を使う program は、この loop を program の main thread で動かします。
+
+CLAP の insert の `ahead_blocks` は 0〜250 の整数で、既定は 0 です。1 以上では plugin が別の thread で処理され、指定した数の block 分だけ遅延が増えます。構成の GET、PUT、PATCH と YAML はこの値を保ち、PATCH の省略は現在値を保ち、reset は 0 に戻します。ブラウザの insert 編集は Ahead blocks で値を変え、insert の子の window は N と合計の遅延を示します。一覧の `latency_frames` は、この遅延と plugin が報告する遅延を含みます。
+
+GET /configuration は、mixer、clock と、ports、strips、buses、sends の行の配列を返します。各行は文字列の name を持ち、YAML の名前を key にする mapping と同じ設定を表します。JSON は名前を値として配列に持つので、数字だけの名前でも strip の順を保ちます。document は全ての設定値と strip / bus の eq、dynamics と delay_ms、insert の parameter、確定した名前、順、宣言した port、選んだ clock、既定の ch の対応を含みます。利用者は GET の body 全体をそのまま PUT に渡せます。 native は同じ名前の行、欠けた名前、未知の欄を理由付きで拒否します。文字列でない name は、collection と行の index を示して型の変換で拒否し、数値を文字列へ読み替えません。[mixer の説明](mixer.md) は、その欄と既定を説明します。
+
+構成は、観測した receive_port、device の実際の channels、統計、generation を含みません。port の input と output は独立した設定を持ち、strip と bus は layout に mono / stereo / multi-mono を持ちます。send は from で strip または bus、to で送り先の bus を指します。send の channels の省略は native の既定の対応、空 list は接続なしです。出口を持たない bus は output と output_channels を省略します。
+
+次の program は、上の YAML で動いている server から完全な構成を読み、fader の値を変えて PUT します。利用者は base_url を接続先に合わせます。
+
+```python
+import json
+from urllib.request import Request, urlopen
+
+base_url = "http://127.0.0.1:8000"
+
+def request(method, path, value=None):
+    body = None if value is None else json.dumps(value).encode("utf-8")
+    headers = {} if body is None else {"Content-Type": "application/json"}
+    with urlopen(Request(base_url + path, data=body, headers=headers, method=method), timeout=5) as response:
+        return json.load(response)
+
+configuration = request("GET", "/configuration")
+voice = next(row for row in configuration["strips"] if row["name"] == "voice")
+voice["fader_db"] = -6
+result = request("PUT", "/configuration", configuration)
+accepted = next(row for row in result["configuration"]["strips"] if row["name"] == "voice")
+print(result["result"], accepted["fader_db"])
+```
+
+成功した JSON と YAML の PUT は、result、configuration、generation を返します。configuration は GET と同じ完全な document、generation は運転を識別する文字列です。result は次の値です。
+
+| result | 動作 |
+|---|---|
+| unchanged | 同じ構成なので、mixer、port、reader、revision を変えません |
+| applied | native が音を止めずに反映し、generation を保ちます |
+| rebuilt | native が必要な作り直しを行い、generation を変えます |
+
+JSON の PUT は allow_rebuild=false が既定です。native が作り直しを要すると判断した時は、server は HTTP 409 と `{"detail": "理由", "rebuild_required": true}` を返し、何も反映しません。利用者が音を止める事を許した時だけ、program は同じ body を allow_rebuild=true で送り直します。無効な設定と資源を開けない失敗は 422 と detail を返します。server はこの区別を native の専用の例外の型で判断し、診断文を照合しません。
+
+server は構成を native に渡し、既定、正規化、検査と作り直しの判断を native に集めます。native は変更全体を反映するか拒否し、失敗した時は元の mixer を保ちます。port、sample rate、clock の変更も同じ判断に従い、資源を開けない失敗は作り直しへの自動的な切り替えを行いません。PATCH /configuration も同じ native の判断を使います。
+
+### 構成の差分を一括で渡す
+
+PATCH /configuration は operations の配列を受け、操作を配列の順に一つの変更として扱います。merge と reset の configuration は、完全な構成と同じ欄を持ち、必要な欄だけを書けます。merge は key の無い欄を保ち、新しく足す物の省いた欄に既定を使います。reset は書いた欄だけを既定へ戻し、値そのものを使いません。key のある null は拒否します。false、0、空の配列は指定した値です。
+
+次の JSON は、起動の例の voice の固定 EQ と fader を変え、mute を既定に戻し、main の出口を外し、strip の順を指定します。利用者はこの body を Content-Type: application/json で PATCH /configuration に渡します。
+
+```json
+{
+  "operations": [
+    {"op": "merge", "configuration": {"strips": [{"name": "voice", "fader_db": -9, "eq": {"peak1": {"gain_db": 3}}}]}},
+    {"op": "reset", "configuration": {"strips": [{"name": "voice", "mute": false}]}},
+    {"op": "remove", "path": ["buses", "main", "output"]},
+    {"op": "order", "path": ["strips"], "names": ["voice"]}
+  ]
+}
+```
+
+path の各要素は名前全体で、名前の中の `/` を分割しません。port の片側の remove は `["ports", 名前, "input"]` または `"output"`、bus の出口の remove は `["buses", 名前, "output"]` です。order は指定する列の全ての名前を一度ずつ持ちます。send の channels は merge で省くと保持、空の配列なら接続なし、reset で空の配列を指定すると既定の対応です。send の from は `{"strip": 名前}` または `{"bus": 名前}` で付け替えられます。
+
+native は最後の構成を一度だけ検査し、全てを反映するか拒否します。成功の result、configuration、generation、失敗の 422／409、allow_rebuild の選択は PUT と同じです。既存の WebSocket の購読も、受け付けた構成と一覧を追います。拒否した差分は構成と revision を変えません。
+
+### YAML を保存し、読み込む
+
+GET /configuration.yaml は、application/yaml; charset=utf-8 と、`attachment; filename="ghidorah.yaml"` の Content-Disposition で受理済みの構成を返します。network の受ける側に宣言した port 0 は、割り当てられた実際の番号へ置き換えません。計測値と buffer の中身は文書に含めません。
+
+PUT /configuration.yaml は、UTF-8 の YAML の body を受け、必要な時の作り直しを許します。同じ文書は何も変えず、live で反映できる違いは音を止めず、必要な作り直しの間だけ音が止まります。拒否は元の mixer を保ち、理由を返します。application は起動時の file を上書きしません。
+
+```sh
+curl http://127.0.0.1:8000/configuration.yaml -o recalled.yaml
+curl -X PUT http://127.0.0.1:8000/configuration.yaml \
+  -H 'Content-Type: application/yaml' --data-binary @recalled.yaml
+```
+
+### 一覧と値一つの操作
+
+GET /parameters は ports、entities、parameters、revision を返します。ports は name、kind、has_input、has_output を持ちます。entity は kind、name、path、親、接続、処理順を持ち、strip と bus は layout と構成の channels も返します。strip は input / first_channel、bus は output / output_channels を示します。出口のない bus は空の名前と空 list を返します。
+
+parameter は entity_kind、entity_name、name、path、type、minimum / maximum、minimum_inclusive / maximum_inclusive、value、order、removed、revision を持ちます。null の bound はその側の制限が無い事を示します。bool の値は JSON の true / false、real は有限の数です。server は型と範囲の違う値を 422、知らない path を 404 で拒否し、設定と revision を保ちます。
+
+application は、native の path の先頭に `/` を付けて URL にします。path は、名前の中の `/`、`%`、日本語を含めて percent encode 済みです。program は一覧の path をそのまま使い、もう一度 encode しません。上の設定は次の path を返します。
 
 ```text
 /strips/voice/fader_db
 /strips/voice/pan
 /buses/main/mute
-/sends/voice_to_main/channels/0/0/gain_db
-/strips/voice/inserts/eq/high_pass/frequency_hz
-/buses/main/inserts/dynamics/compressor/ratio
+/sends/mix/channels/0/0/gain_db
+/strips/voice/eq/high_pass/frequency_hz
+/buses/main/dynamics/compressor/ratio
 ```
 
-send の ch の組は設定された組だけが一覧に現れます。上の設定の既定の対応では、`channels/0/0/gain_db` と `channels/1/1/gain_db` が使えます。
+利用者は同じ親の insert を order で並べ、同じ entity の parameter を order で並べます。EQ は high pass、low shelf、peak1、peak2、high shelf、dynamics は expander、compressor、makeup、limiter の順です。strip は input gain、EQ、dynamics、delay、fader、mute、PAN、bus は EQ、dynamics、delay、fader、mute、send は全体の gain と ch の組の gain を順に返します。
 
-```sh
-curl http://127.0.0.1:8000/parameters
-curl -X PUT http://127.0.0.1:8000/strips/voice/inserts/eq/high_pass/frequency_hz \
-  -H 'Content-Type: application/json' -d '{"value": 120}'
+GET /sends は、name、source_kind (strip / bus)、source、bus、gain_db、channels の list を返します。この接続用の口は ch の組を source_channel / destination_channel / gain_db で返し、既定の対応も実際の組へ展開します。PUT は list 全体を置き換え、空 list は全てを外します。この口の channels=null は native の既定の対応を指定します。完全な構成の口は channels の省略で既定の対応を保ちます。
+
+## WebSocket と計測
+
+program は `/ws` に接続します。各接続は native の level reader、statistics reader と、parameter の revision を持ちます。各読み手は自分の前の読みからの値を受け、他の接続と REST の読みは、この読み手の前回値を変えません。
+
+| type | 内容 |
+|---|---|
+| parameters | generation、reset と、REST と同じ一覧の欄です。接続時と作り直し後の reset=true は全体、それ以外は native の revision からの変化です |
+| configuration | generation と、GET /configuration と同じ完全な configuration です |
+| levels | generation と、player / strip / send / bus / output の ch ごとの levels です |
+| recorders | generation と、名前、録音状態、folder、停止理由、file、欠けを持つ recorders の配列です |
+| players | generation と、名前、再生状態、path、位置、停止理由、読み込みの欠けを持つ players の配列です。upload した file の状態は、元の file 名を source_name に持ちます |
+| statistics | generation と、port と向きごとの状態、増分と累計です |
+
+受け手は parameters の removed=true の行を一覧から外します。同じ値の複数の変更は最新値にまとまる場合があります。作り直し後は generation が変わり、接続は全体の一覧と新しい運転の level を受けます。同じ構成の書き戻しは generation と reader を保ちます。
+
+ブラウザ内で次の JavaScript を実行すると、program は同じ server の message を受け取れます。
+
+```javascript
+const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+const socket = new WebSocket(`${scheme}//${location.host}/ws`);
+socket.addEventListener("message", event => {
+  const message = JSON.parse(event.data);
+  console.log(message.type, message.generation);
+});
 ```
 
-parameter の一覧は、`entity_kind`、`entity_name`、`name`、`path`、`type`、`minimum`、`maximum`、`minimum_inclusive`、`maximum_inclusive`、`value`、`removed`、`revision` を持ちます。`minimum` が `null` の時は下限が無く、`maximum` が `null` の時は上限がありません。insert の entity は `parent_kind`、`parent_name`、`insert_kind` も持ちます。
+levels の行は kind、name、channel、peak_dbfs、rms_dbfs、samples、exceeded_samples、total_exceeded_samples を持ちます。native の -inf は JSON の null となり、無音を表します。samples>0 と null は記録した無音、samples=0 は前の読みから音を記録していない事を示します。exceeded_samples は前の読みの後の超過数、total_exceeded_samples は運転の累計です。
 
-`bool` の値は JSON の `true` または `false`、`real` の値は有限の数を渡します。型と範囲の違う値や不正な body は HTTP 422 と理由を返し、知らない parameter の path は 404 を返します。拒否された変更では値と revision は変わりません。
-
-`PUT /sends` は、一度に渡した send の列を一つの変更として扱います。空の列 `[]` を渡すと全ての send を外します。`GET /sends` で得た以前の定義を渡すと接続を戻せます。定義は `name`、`source_kind` (`strip` または `bus`)、`source`、`bus`、`gain_db`、`channels` を持ちます。`channels` の各要素は `source_channel`、`destination_channel`、`gain_db` です。`channels: null` は native の既定の ch の対応を使い、空の列は ch をつなぎません。
-
-### 動いている構成を変える
-
-`GET /configuration` は `generation`、`sample_rate`、`clock`、`strips`、`buses`、`sends`、`inputs`、`outputs` を返します。`generation` は運転を識別する文字列で、mixer の置き換えが成功するたびに変わります。同じ YAML の読み直しでも変わります。`clock` は選ばれた `kind` (`os`、`input`、`output`) と対象の `name` (OS なら空文字) を持ちます。
-
-入口と出口は未使用の物も含み、名前 `name`、種類 `kind` (`network` または `device`)、ch の数 `channels`、`sample_rate`、`sample_format`、`buffer_ms`、`max_datagram_bytes` を持ちます。network は `address`、宣言した `port`、実際の `receive_port` (出口では 0) を、device は `device` の名前と `mode` を持ちます。device の ch 数と receive_port は観測値で、変更する設定ではありません。
-
-この口の bus の `channels` は、bus 自身の ch の数です。strip は `name`、`input`、`first_channel`、`channels`、`format`、`inserts` を、bus は `name`、`channels`、`format`、`output`、`output_channels`、`inserts` を持ちます。insert の列は処理順の `name` と `kind` を持ち、parameter の値は `/parameters` で読みます。send の欄は `/sends` と同じですが、native の既定の ch の対応を使う send は `channels: null` のまま返します。
-
-`PATCH /configuration` の body は、`strips`、`buses`、`sends` の object を必要な物だけ持ちます。その中の key は URL encode していない元の名前です。値の object は追加または変更を、`null` はその名前の削除を指します。指定しない項目はそのまま保ちます。
+REST の GET /statistics は、次のように port と向きで状態と累計を返します。
 
 ```json
-{"buses": {
-  "main": {"output": "auxiliary", "output_channels": [1, 0]},
-  "monitor": {"output": ""}
-}}
+{
+  "generation": "run-id",
+  "ports": {
+    "peer": {
+      "input": {
+        "channels": 2,
+        "receive_port": 49152,
+        "total_missing_frames": 1000,
+        "total_late_packets": 5,
+        "jitter_margin_ms": 20,
+        "device": {"unavailable": false, "name": "", "reason": ""},
+        "clock_device": {"unavailable": false, "name": "", "reason": ""}
+      }
+    }
+  }
+}
 ```
 
-strip は `input`、`first_channel`、`channels`、`format`、`inserts` を、bus は `channels`、`format`、`output`、`output_channels`、`inserts` を変えられます。新しい strip は `input` と `channels`、新しい bus は `channels` を指定します。新しい物の省略した欄は native の既定値を使います。`output: ""` は出口を外し、`output_channels` を省略した時はその割り当ても空にします。
+WebSocket の statistics は同じ階層に、その接続の native reader の missing_frames / late_packets の増分を足します。各累計は、現在の counter の履歴についての値です。port の資源や入力の read view を live で作り直すと、その counter の累計は 0 から始まり、mixer の generation は変わらない場合があります。REST は履歴の識別を返さないため、program は REST の二つの累計を引いて増分とは判断せず、WebSocket の native reader が返す増分を受け取ります。native は交代した counter だけの前回値を 0 として扱い、他の読み手や保った履歴の前回値を変えません。device と clock_device は停止と理由を示し、復帰した後は unavailable が false になります。
 
-`inserts` は枠の中の全ての insert を処理順に並べる列です。要素は `kind` (`eq` または `dynamics`) と任意の `name` を持ちます。今と同じ名前・種類の insert は今の parameter を保ち、新しい insert は既定値を使います。名前を省いた時は native が名前を決めます。send は `source_kind`、`source`、`bus`、`gain_db`、`channels` を変えられ、新しい send は最初の三つを指定します。send の `channels: null` は既定の ch の対応を使い、`[]` は ch をつなぎません。それ以外の欄の明示的な `null` は拒否します。strip や bus を削除する時は、それを指す send の変更や削除も同じ body に入れます。
+REST と WebSocket は各 port の向きの統計に `format_mismatch` を返します。`packets` は宣言と違う形式の datagram の累計、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format` (`pcm16`、`pcm24`、`float32`)、`block_frames` を持ちます。不一致を受けるまでは `received` は `null`、network の入口以外では両形式が `null` です。正しい形式の音が来ても履歴は残り、受け手を作り直すと累計は 0 になります。ブラウザの統計の子の window は累計と両方の形式を並べて示します。
 
-strip、bus、send だけの変更では、application は native から現在の構成のコピーを取り、コピーだけを編集して、`Mixer.reconfigure()` を一度呼びます。宣言済みの外の入口と出口、transport、device、clock、保持する parameter の現在値は引き継ぎ、YAML を読み直しません。
-
-成功は HTTP 200 で、`GET /configuration` と同じ形の変更後の構成を返します。不正な型や範囲、存在しない名前、bus の輪、出口の ch の重複、構成を反映できない理由がある時は HTTP 422 と `detail` を返します。一度に受けた変更の一部だけを反映することはなく、拒否した時は構成と revision を保ちます。受理した後の entity は従来の WebSocket でも届きます。[mixer の文書](mixer.md) は、所有権を持つ `MixerConfig` のコピーを Python から直接編集する方法も説明します。
-
-### 外の口、sample rate、clock を変える
-
-同じ PATCH の body に `inputs`、`outputs`、`sample_rate`、`clock` も渡せます。外の口への変更、または sample_rate / clock の指定がある時は `Mixer.replace()` で新しい運転を作り、作り直す間は音が止まります。同じ body の strip、bus、send の変更もまとめて扱うため、口の宣言とそれを指す名前を一度に変えられます。
-
-`inputs` と `outputs` は元の名前を key にし、値の `null` は削除、object は追加・編集です。共通の欄は `kind`、`sample_rate`、`sample_format`、`buffer_ms`、`max_datagram_bytes`。network はさらに `address`、`port`、`channels`、device は `device`、`mode` を受けます。新しい口は種類、sample の形式と、network なら address / port / channels、device なら device の名前を指定します。省略時の値は mixer の rate、buffer_ms 40、max_datagram_bytes 1200、device の exclusive mode です。既存の共通の設定は種類を変えても引き継ぎます。device の channels と種類に合わない欄は拒否します。object の中の name と receive_port は受け付けません。
-
-clock は `{"kind":"os"}`、`{"kind":"input","name":"capture"}`、`{"kind":"output","name":"playback"}`、`{"kind":"default"}` の形です。input / output の clock は宣言済みの device を指します。os / default に名前は付けません。network の出口の rate は mixer の rate と一致する必要があるため、mixer の rate を変える時は出口の変更も同じ body に入れます。保持する insert の値も新しい rate で検査します。
-
-```json
-{"sample_rate":96000,"clock":{"kind":"os"},
- "outputs":{"outgoing":{"sample_rate":96000}},
- "inputs":{"extra":{"kind":"network","address":"127.0.0.1","port":0,
-                    "channels":2,"sample_rate":48000,"sample_format":"float32"}}}
-```
-
-成功は HTTP 200 と新しい構成・generation を返します。拒否や新しい口の open / start の失敗は HTTP 422 と detail を返し、元の構成と generation を保ちます。
-
-### YAML の download と読み込み
-
-`GET /configuration.yaml` は現在の設定を `application/yaml; charset=utf-8` で返し、`Content-Disposition: attachment; filename="ghidorah.yaml"` を付けます。確定した insert の名前と設定値、宣言した受信 port、選ばれた clock を含み、計測値や device の ch 数は含みません。
-
-`PUT /configuration.yaml` は一つの UTF-8 の YAML 文書を body で受けます。Content-Type は `application/yaml` を指定してください。成功すると HTTP 200 と新しい構成・generation を返します。不正な UTF-8 / YAML、設定の拒否、口を開けない・開始できない場合は HTTP 422 と detail を返し、元の運転を保ちます。読み込んだ YAML は起動時の設定 file へ上書きしません。
-
-### 外の口の統計
-
-`GET /statistics` は generation と inputs / outputs の列を返します。各行は name、累計の missing_frames と late_packets、jitter_margin_ms、device と clock_device を持ちます。device と clock_device は unavailable、name、reason を持ちます。late_packets は network の入口の値で、他の口では 0 です。
-
-REST の読取りは累計を消費しません。受け手は同じ generation の前回の累計を引いて増分を求めます。generation が変わった時、口が消えて戻った時、または累計が減った時は、前回の値を使わず新しく数え始めます。WebSocket は接続ごとの増分を直接返します。
-
-## WebSocket で受け取る
-
-同じ host と port の `/ws` へ接続します。全ての message は generation を持ちます。最初の `type: "parameters"` は `reset: true` と、`/parameters` と同じ全体の一覧を持ちます。置き換えが成功した後も、接続ごとに LevelReader を取り直し、統計の前回値を消して、全体の一覧を reset: true で送ります。受け手は既存の一覧を全て置き換えます。native の parameter の revision が変わらない場合も同じです。
-
-それ以外の parameters message は `reset: false` で、その接続の前回の revision から変わった entity と parameter を載せます。`removed: true` の記録は、読む側の一覧から取り除きます。複数の変更が最新の値にまとまる場合があります。`type: "configuration"` は、接続時と構成が変わった時に GET /configuration と同じ全体の値を送ります。出口の無い bus の ch 数など、parameter の revision を変えない変更も含みます。
-
-`type: "levels"` の message は、`levels` に strip、send、bus、output の ch ごとの測定を載せます。
-
-```json
-{"type":"levels","generation":"...","levels":[
-  {"kind":"bus","name":"main","channel":0,
-   "peak_dbfs":-12.0,"rms_dbfs":-15.0,"samples":4800,
-   "exceeded_samples":0,"total_exceeded_samples":0}
-]}
-```
-
-ch の番号は 0 から始まります。peak と RMS の単位は dBFS で、無音や sample が無い間の値は `null` です。sample の数と出口の超過数は、その接続の前回の読取りからの値です。`total_exceeded_samples` は mixer が動き始めてからの累計です。
-
-接続ごとに LevelReader と revision を持つため、別の接続の読取りの間隔は互いの測定に影響しません。遅い接続の送信を待つ間も、mixer の音の処理と他の接続は動き続けます。
-
-`type: "statistics"` は GET /statistics と同じ累計・状態を一定の間隔で送ります。各行にはさらに missing_frames_delta、late_packets_delta、reset があります。増分はその接続の前回の統計との差です。最初の読取り、generation の変更、累計の減少では reset を true にし、両方の増分を 0 にします。他の接続や REST の読取りはこの前回値を変えません。受け手は四種類の message を type と generation で区別してください。
+device が停止前と違う ch の数で戻ると、`device.unavailable` は `true` のままで、`device.reason` が前と後の ch の数と mixer を作り直す必要を示します。ch の数が元に戻っても、mixer を作り直すまで復帰しません。
 
 ## ブラウザで操作する
 
-利用者は、上端の Add strip / Add bus で列を追加できます。strip と bus が無い状態でも同じ操作を使えます。各列の Edit は ch の数と音の形式を変え、strip では宣言済みの入口と最初の ch も選びます。Remove は、その列を指す send も一度の変更で外します。+ Inserts は処理順の一覧を開き、名前を省いた insert の追加、名前と種類の編集、上下への移動、削除を Apply で反映します。各 insert の key は従来どおり parameter の子の window を開きます。
+画面は Player、strip、bus、出口の順に同じ幅の縦の列を並べ、各まとまりの間に、卓の外周と同じ金属の枠を示します。strip と bus は縦の fader と、その横の ch ごとの縦の meter を持ち、mute は fader の上にあります。strip の入口は上端、send と bus の出口の割り当ては下端です。出口の列は名前と ch ごとの meter を持ち、Recorder の列は録音の操作と状態も示します。出口の列は fader、mute、insert、send を持ちません。
 
-各列の + Send は、その strip または bus からの send を追加します。送り元の種類と名前、送り先の bus、既定の ch の対応か明示的な ch の組を選べます。send の子の window は peak と RMS を示し、Edit send から接続、ch の組の増減、削除を操作できます。拒否された変更では子の window に理由が現れ、元の構成を保ちます。成功後は library の返す今の構成から描き直します。別の program が REST で変えた構成と値も、開いている画面に反映します。
+利用者は Add strip / Add bus で空の状態から列を足し、Edit で ch、layout、strip の入口と範囲を変えます。Remove は列とそれを指す send を一度に外します。+ Inserts は列から子の window を開き、名前を省いた insert の追加、編集、並べ替え、削除を受けます。列は CLAP の insert、EQ、dynamics、Delay の key をこの順に示します。EQ と dynamics の key は、各帯域と stage の parameter を子の window に処理順に示します。
 
-画面は、同じ卓の中に strip、bus、出口の順で列を並べます。宣言済みの出口は、その出口を使う bus が無い時も一つの列として示します。出口の列は、上端に出口の名前を、本体に ch ごとの peak と RMS の縦のレベルメーターを示し、meter の目盛りを strip と bus の列に揃えます。出口の列は fader、mute、insert、send、PAN、input gain の control を持ちません。画面は、strip、bus、出口の三つのまとまりの間に、卓の外周と同じ金属の枠を描きます。
+各列の + Send は送り先の bus と既定または明示的な ch の組を選びます。send の子の window は値と meter を示し、Edit send から接続と ch の組を編集できます。bus の出口の行は、出口の選択、ch の割り当て、取り外しと、超過数の表示の window を開きます。点灯した send / output の lamp は、接続や割り当てがある事を示します。
 
-strip と bus の各列の Stats は、その入口または出口の統計を子の window に示します。欠けた frame と遅れて捨てた packet は前回の WebSocket の読取りからの増分と累計を区別し、揺れを吸収できる幅、device と clock の device の状態と理由も示します。device が止まっている間は列に Device stopped が現れ、復帰すると消えます。出口の無い bus は外の口の統計を持ちません。
+External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受け、実際の受信番号と device の ch 数は観測値として示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
 
-External I/O は外の入口と出口の宣言の一覧、追加、編集、削除を受けます。実際の receive port と device の ch の数は観測値として示します。Mixer settings は sample rate と clock を変え、network の全ての出口の sample rate も同じ変更で mixer の値に揃えます。どちらの子の window も、反映の前に音が止まる事を示します。Download YAML は現在の設定を download し、Load YAML は file または貼り付けた YAML を読み込みます。読み込みの前にも音が止まる事を示し、拒否された時は元の構成のまま理由を示します。
+ブラウザは完全な構成を読んで編集した値を PUT します。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示し、利用者が許した時に true で再送します。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
 
-簡易 UI は、mixer を物理の卓の ch strip の形で示します。strip、bus、出口の順に縦の列を並べます。strip と bus の各列は、上から下へ音の処理の順に、次の物を示します。
+各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と device の停止の理由を子の window に示します。停止中の列は Device stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
 
-- LCD: 名前、音の形式 (MONO / ST / MULTI)、fader の値、保持した peak の値
-- 音の入る所: strip では外の入口の名前と受ける ch の範囲を示す LCD、bus では送り元の strip と bus の名前を並べる LCD
-- input gain の knob (strip だけ)
-- insert の key
-- PAN の knob (mono と stereo の strip だけ)
-- mute の key
-- 縦の fader と刷った目盛り、その横の ch ごとの縦の level meter
-- この列から音を送る先を示す区画 (send の key を並べ、その下に bus の出口の名前と ch の割り当てを一行で示す)
+利用者は fader と knob を縦に drag し、矢印と Page Up / Page Down でも操作できます。Shift は細かい操作、double-click は 0 dB または PAN の中央へ戻します。画面は狭い時に列を横へ scroll し、別の program の REST による値と構成の変更にも従います。application は HTML、JavaScript、CSS を同じ server から配り、外部の CDN や JavaScript の build の準備を必要としません。
 
-画面は、send と出口の行が最も多く並ぶ列に、全ての列の下端の区画の高さを合わせます。出口の行は send の行と同じ高さ、文字の大きさ、配置を使い、`OUT auxiliary ch 0–1` の一行で示します。出口を割り当てた時は、send と同じく接続があることを lamp の点灯で示します。出口を持たない bus も `No output` の行を持ち、その lamp は消灯します。どちらの行も、押すと出口の子の window を開きます。長い名前や ch の割り当ては省略記号で切り、tooltip と読み上げ用の label に全文を残します。
+strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の時間で、既定は 0 ms です。REST の `/strips/<名前>/delay_ms` と `/buses/<名前>/delay_ms` は、一覧で得た path を使って読み書きします。WebSocket は受理した値の変化を知らせます。完全な JSON と YAML は同じ時間を含み、patch の省略は保持、reset は 0 ms への復帰です。
 
-出口の子の window は、現在の出口の名前の全文と ch の割り当て、宣言済みの出口の選択欄、bus の ch ごとの割り当てを持ちます。出口と ch を選んで Apply を押すと構成を変え、No output を選んで Apply を押すと出口を外します。変更が拒否された時は構成を保ち、子の window の中に理由を示します。表には、選択した出口の ch ごとの、前回の WebSocket の読取りから範囲を超えた sample の数と累計を示し、受け取る測定値で更新します。
+ブラウザの各列は dynamics の後に Delay の button を持ち、子の window で時間を変えます。利用者は knob を操作するか、ms の表示を double click して同じ ms の値を入力します。表示は小数点以下 3 桁に丸め、読み書きする値の精度は保ちます。
 
-PAN の区画は insert と MUTE の間に置きます。PAN は GAIN と同じ作りの knob を使い、中央の目盛りと `L50`、`C`、`R100` の値で位置を示します。double-click で中央へ戻ります。PAN を持たない列は同じ区画を空けます。
+## Recorder の操作
 
-mute は fader の後で働きますが、操作しやすいように mute の key を fader の上に置きます。各列は全ての区画を持ち、区画は同じ余白と上端の細い線を持ちます。そのため、区画の線は全ての列で同じ高さに揃い、列が使わない区画は線に囲まれた空きになります。
+[Recorder と direct out の設定](mixer.md#mixer-の音を-file-に録る) は、REST の完全な JSON、PATCH と YAML に同じ意味で表れます。Recorder の port は `{"name":"ISO","kind":"recorder","output":{"channels":4,"directory":"recordings"}}`、strip は `"direct_outs":{"input":{"output":"ISO","output_channels":[0]}}` の形です。`pre_fader` と `post_mute` も同じ strip に同時に置けます。
 
-画面の ch の番号は、YAML と API と同じく 0 から数えます。出口の割り当ての `0→3` は、bus の ch 0 の音を出口の ch 3 へ渡すことを示します。strip の meter は input gain の後で insert の前の音を、bus の meter は insert、fader、mute の後の音を測ります。meter は、RMS を濃い棒、peak を薄い棒、保持した peak を線で示します。LCD の中の細い meter は最も大きい ch の peak を、strip と bus の LCD の下端の横の棒は fader の位置を示します。
+| Method | Path | 内容 |
+|---|---|---|
+| GET | `/recorders` | `recorders` の配列で全 Recorder の状態を読みます |
+| GET | `/recorders/<port>` | 一つの Recorder の状態を読みます |
+| POST | `/recorders/<port>/start` | `{"name":"take-01"}`、または自動名の `{}` で録り始めます |
+| POST | `/recorders/<port>/stop` | 録音を止めて file を閉じ、状態を返します |
+| POST | `/recorders/start` | `{"starts":[{"port":"ISO"},{"port":"mix"}]}` の全 Recorder を同じ frame から始めます |
 
-画面は control surface の見た目を持ちます。strip は金属の枠の中の一枚の暗い面に並び、列と列の間を細い線で分けます。LCD は黒い帯の中に並びます。key は小さな四角い lamp で、文字は刷った形で示します。insert の key は、その insert の stage か帯域が一つでも on の時に光ります。send の key は、つながっている間は光ります。mute の key は、mute が掛かっている時に光ります。fader のつまみは銀色の鞍の形で、陰影は断面の形と上からの光から求めています。目盛りの数は、卓と同じく符号を付けずに刷ります。0 より上の目盛りは音を大きくし、下の目盛りは音を小さくします。
+利用者は path に置く port 名を percent encode します。状態は `name`、`recording`、`folder`、`reason`、`finalized`、`start_frame`、書き終えた `frames`、`files`、`gaps` を持ちます。各 gap は録音開始からの `frame` と長さ `frames` です。WebSocket は変化後の状態を `type: "recorders"` として送り、既定の読取り間隔で browser が追います。
 
-insert の key は種類 (`EQ`、`Dynamics`) を大きく示し、種類の既定名と違う名前だけを小さく添えます。同じ種類の二つ目の EQ では `eq-2` が小さく現れます。insert の dialog も種類を大きく、名前を小さく示します。送る側の列の下には、送り先の bus の名前を `→ bus` の形で、send の level と一緒に示します。受ける bus の列の上には、strip の入口と同じ作りの LCD に送り元の名前を並べます。bus の送り元の LCD には send の key を置きません。LCD は二行に収まる名前を示し、送り元の種類と収まらない名前を含む全体は tooltip と読み上げ用の label に保持します。利用者が欄を押すと、場所を取る設定を示す dialog が開きます。insert の dialog は parameter を stage や帯域ごとにまとめて示し、send の dialog は send の level と ch ごとの gain を示します。Escape、閉じる button、dialog の外の click で dialog は閉じます。parameter の名前は、単位を分けた語で示します (例: `compressor/attack_ms` は `attack` と `ms`)。
+ブラウザの Recorders は複数の Recorder と録音の名前を選ぶ子の window を開き、Start selected recorders で `/recorders/start` を呼んで同じ frame から録り始めます。既に録っている Recorder は選択から外します。Recorder の列は Recording name (空なら自動名)、Record と Stop、録音中か、録音の folder の名前と停止理由を示します。利用者が folder の名前に pointer を重ねると、tooltip は完全な server の path を示します。ch ごとの peak / RMS の meter と、絶対値が1を超えた sample の Interval / Total は、録音前と停止後も続きます。Edit strip で三つの位置ごとに Recorder と各 ch の割り当てを選べ、No Recorder でその位置を外せます。bus から録る時は、bus の出口の子の window で Recorder を選びます。
 
-簡易 UI は、列、欄、dialog を一覧から作ります。動いている間に strip、bus、send、insert が増減すると、列と欄も増減します。knob、fader、button には strip と bus の決まった parameter (`input_gain_db`、`fader_db`、`mute`、`pan`) を使い、他の parameter にも一覧の型に合う入力を作ります。EQ の帯域や dynamics の stage を application が決め打ちすることはありません。簡易 UI は、insert とその parameter を一覧の `order` に従って並べます。
+録音中のつなぎ先の変更は録音を続け、触れる ch を短く0へ下げて戻します。Recorder の宣言の変更と mixer の作り直しは対象の録音を止め、理由を状態に残します。書き込みの遅れは0と欠けの記録、書き込みの失敗は対象の録音の停止と理由として示します。mixer とほかの Recorder は音を流し続けます。
 
-fader と knob は、縦に drag するか、矢印の key と Page Up / Page Down で動かします。Shift を押すと細かく動き、double-click で 0 dB になります。drag は pointer を押した位置からの移動の量で値を変えるため、click だけでは値は変わりません。fader は +10 dB から -90 dB、input gain の knob は -24 dB から +24 dB の間を動きます。数の入力欄は parameter の範囲の任意の値を受け付けます。drag している間、簡易 UI は最新の位置を送り、受け取った値でその control を動かしません。狭い画面では、列を横に scroll して見ます。画面の他の値は WebSocket の変化に従って更新します。
+## Player の操作
 
-application は HTML、JavaScript、CSS を同じ server から配信します。外部の CDN や JavaScript の build の準備は要りません。
+利用者は External I/O の Add port で種類 `player` と ch 数を選び、Edit strip の Input からその Player と受ける ch の範囲を選びます。REST の宣言は `{"name":"take","kind":"player","input":{"channels":2}}` です。完全な JSON、PATCH と YAML は同じ構成を表し、再生中の path と状態を保存する構成に含めません。
+
+| method | path | 操作 |
+|---|---|---|
+| GET | `/players` | `players` の配列で全 Player の状態を読む |
+| GET | `/players/<port>` | 一つの Player の状態を読む |
+| POST | `/players/<port>/start` | `{"path":"music.wav","loop":false}` で流し始める。`loop` の省略は false |
+| POST | `/players/<port>/stop` | 一つの Player を止め、位置を頭へ戻して状態を返す |
+| POST | `/players/<port>/pause` | 位置を保って一時停止し、状態を返す |
+| POST | `/players/<port>/seek` | `{"position_frames":16000}` で file の frame を指定して位置を変える |
+| POST | `/players/<port>/upload?filename=...` | 音の file の byte 列を受け、一時 file の情報を返す |
+| POST | `/players/start` | `{"starts":[{"port":"take","path":"music.wav"},{"port":"other","path":"recordings/take-01","loop":true}]}` の全 Player を同じ mixer の frame から流し始める |
+| GET | `/player-sources` | 宣言済みの Recorder の録音の情報を `sources` の配列で返す |
+| GET | `/recordings/zip?port=...&name=...` | 指定した Recorder の一回の録音を ZIP として返す |
+
+program が start に渡す `path` は、server 上の Recorder の録音の folder、または WAV、AIFF、圧縮していない AIFF-C の file を指します。application は相対 path を server の作業 directory から解決します。受ける sample の形式は [Player の説明](mixer.md#file-を-mixer-の入口として流す) に従います。application は ch 数の違い、受けない形式、file を開けない場合に、422 と理由を返します。program は URL の path に置く port 名と query の値を percent encode します。利用者は流す物を替える前に、その Player を止めるか一時停止します。
+
+pause は `playing=false`、`reason: "paused"` を返し、file の中の位置を保ちます。同じ `path` を start に渡すと、Player は保った位置から再開します。別の `path` を渡した時と、終わりに達して止まった後は、Player は頭から流します。seek は整数の `position_frames` を file の sample rate の frame として受け、流しているか一時停止しているかを保ちます。application は負の位置と全長を超える位置を 422 と理由で拒否し、全長と同じ位置は受けます。
+
+upload の呼び手は、元の file 名を `filename` の query に、file の生の byte 列を request body に置きます。呼び手は、例えば `Content-Type: application/octet-stream` で file の byte 列を送れます。application は body を一時 file に書き、Player が受ける形式と ch 数に合うかを検査します。応答は一時 file の `path`、元の file 名 `name`、`kind: "upload"`、`channels`、`duration_seconds` です。呼び手は返された `path` を start に渡して流し始めます。application は受けない file を 422 と理由で拒否して一時 file を消し、受け入れた file は、その Player で別の物の流し始めが成功した時と application の停止時に消します。
+
+`GET /player-sources` は、宣言済みの Recorder の directory にある一回の録音の folder を、録り始めの新しい順に返します。各行は `path`、`name`、`kind: "recording"`、`started_at`、`duration_seconds`、`channels`、`selectable`、`reason`、`recorder_port`、`downloadable`、`download_url` を持ちます。application は読めない録音にも理由を付け、読めない時刻、長さ、ch 数を null で返します。録音中の行は `selectable=false`、`downloadable=false` と理由を持ちます。
+
+`GET /recordings/zip` は、query の `port` に Recorder の port 名、`name` に一回の録音の folder 名を受けます。application は、その folder の全 file (ch ごとの WAV と `recording.json` を含む) を圧縮しない ZIP にして、`Content-Type: application/zip`、`Content-Disposition: attachment` とともに順に渡します。ZIP 内の file 名は録音の folder を基準とする相対 path です。application は録音中の要求を 409 と理由で拒否し、Recorder の directory の外を指す名前や file を 422 と理由で拒否します。
+
+各 Player の状態は `name`、`playing`、`loop`、`ended`、`path`、`reason`、`sample_rate`、`start_frame`、`position_frames`、`total_frames`、`gaps` を持ちます。upload した file を指す状態は、元の file 名を `source_name` に持ちます。位置と全長は file の sample rate の frame、`start_frame` は mixer の frame です。各 gap は開始後の mixer の `frame` と長さ `frames` を持ちます。Player は終わりに達すると既定では音を 0 にして止まり、`ended=true` と `reason: "end of file"` を返します。`loop=true` は頭へ戻って繰り返します。application は接続時、変化後と作り直し後の状態を、WebSocket の `{"type":"players","generation":"…","players":[…]}` として送ります。この配列も upload した file の `source_name` を含み、全 Player を外した時は空の配列になります。
+
+ブラウザの簡易 UI は、Player ごとに一つの列を strip の左に常に示します。列は録音または file の名前、Play / Pause、Stop、Loop、経過と全体の時間、位置を示す横の progress、停止理由、読み込みの欠け、Group start の switch、ch ごとの縦の level meter を持ちます。利用者は列の Play / Pause と Stop で操作し、progress を押すか drag して seek します。名前の tooltip は録音名または元の file 名を示します。
+
+利用者が Player の列の上の file を開く icon を押すと、ブラウザは file 選択の window を開きます。利用者が WAV または AIFF を選ぶと、ブラウザはその Player に upload し、列に進み具合と失敗の理由を示します。upload が成功すると、列は選んだ file の名前を示します。利用者は列の Play でその file を流し始めます。
+
+卓の上端の Recordings は、Recorders の右にあり、録音の一覧を子の window に開きます。一覧は宣言済みの Recorder の録音を新しい順に、名前、Recorder の port、録り始めの時刻、長さ、ch 数とともに示します。利用者は各録音の Player の選択欄で流す先を選び、Load でその Player の流す物にします。流し始めは Player の列の Play で行います。ch 数が合わない時、Player が流している時や操作中の時、録音を読めない時は、一覧は Load を無効にして理由を示します。
+
+利用者は各録音の ZIP button で、その録音を download できます。録音中は一覧が Load と ZIP を無効にして理由を示します。利用者は Player の宣言が無い場合も録音を download できます。開いている一覧は、WebSocket で届く Player と Recorder の変化に従って、操作の可否と理由を描き直します。録音の停止時は、一覧は長さなどの情報も読み直します。
+
+利用者は停止中の各 Player の Group start を選び、卓の上端の Start selected players で、選んだ Player を一度に同じ mixer の frame から流し始めます。一時停止からは、Player はそれぞれが保った位置から再開します。列は別の program の操作も追います。file の読み込みが間に合わない時は、Player は音を 0 にして位置を保ち、読み込みの失敗はその Player だけを止めます。

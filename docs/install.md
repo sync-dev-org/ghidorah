@@ -4,35 +4,74 @@
 
 | OS | 配布物 |
 |---|---|
-| Windows | exe、C++ の library と header、`ghidorah` と遠隔の制御の application の wheel |
-| Linux | C++ の library と header、`ghidorah` と遠隔の制御の application の wheel |
+| Windows x86_64 | `ghidorah-VERSION-windows-x86_64.zip`、`ghidorah-protocol-VERSION-windows-x86_64.zip`、各 package の wheel |
+| Linux x86_64 | `ghidorah-VERSION-linux-x86_64.tar.gz`、`ghidorah-protocol-VERSION-linux-x86_64.tar.gz`、各 package の wheel |
+
+`VERSION` は選んだ Release の version (tag の先頭の `v` を除いた値) に置き換えます。`SHA256SUMS` には Release の各 file の SHA-256 が入っています。
 
 C++ の library は、C ABI の関数を公開する共有 library と、C ABI と C++ の header で配ります。
-Windows では DLL `ghidorah-<major>.dll` と import library `ghidorah.lib`、Linux では `libghidorah.so` を配ります。DLL の名前の `<major>` は C ABI の major (version の先頭の数、たとえば `0.2.0` なら `0`) で、C ABI の major が変わると DLL の名前も変わります。CMake から使う時は、DLL の名前ではなく CMake の target で link してください。
-package `ghidorah` の wheel は Windows と Linux の x86_64 向けで、Python 3.12 以上で使える abi3 です。
-`ghidorah` の wheel には `.pyi` と `py.typed` が入り、IDE や型の検査の tool から API の型を参照できます。
+`ghidorah` の archive は、Windows では `bin/ghidorah.exe`、DLL `bin/ghidorah-<major>.dll` と import library `lib/ghidorah.lib`、Linux では `lib/libghidorah.so` を持ちます。どちらの OS の archive も、依存する `ghidorah-protocol` の共有 library と header を同じ配置の木に持ちます。DLL の名前の `<major>` は各 library の C ABI の major で、package の version と別に管理します。二つの library の C ABI の major は独立しています。C ABI の互換を保たない変更では、その library の C ABI の major が上がり、DLL の名前も変わります。
 
-利用する OS の wheel を取得し、次の command の `WHEEL_FILE` を取得したファイルの path に置き換えて install してください。
+## Windows の前提
+
+Windows の zip に入る exe と DLL、および `ghidorah` と `ghidorah-protocol` の wheel の native module は、Microsoft の Visual C++ の再頒布 package (x64) を必要とします。配布物は MSVC runtime の DLL を持ちません。最低の version は 14.44 です。これは、build に使う Visual Studio 2022 17.14 の MSVC 14.44 の toolset に合う version です。
+
+利用者は [Microsoft の入手先](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) から最新の対応 version の x64 の再頒布 package を取得し、install してください。再頒布 package が無いと、`bin\ghidorah.exe --version` の実行や `import ghidorah` が DLL の不足で止まります。再頒布 package を入れてから、exe または Python を起動し直してください。
+
+## C と C++ から protocol だけを使う
+
+利用者は OS に合う `ghidorah-protocol-VERSION-windows-x86_64.zip` または `ghidorah-protocol-VERSION-linux-x86_64.tar.gz` 一つを取得し、展開してください。
+
+| archive の中の path | 中身 |
+|---|---|
+| `bin/ghidorah-protocol-<major>.dll`、`lib/ghidorah-protocol.lib` | Windows の DLL と import library |
+| `lib/libghidorah-protocol.so` | Linux の共有 library |
+| `include/ghidorah/protocol.h`、`include/ghidorah/protocol.hpp` | C ABI と C++ の header |
+| `lib/cmake/ghidorah-protocol/` | CMake の target の定義 |
+| `licenses/LICENSE` | library の license |
+
+利用者の CMake project は、展開先を `CMAKE_PREFIX_PATH` に指定し、次の target で link できます。`my_app` は利用者の実行物の target 名です。
+
+```cmake
+find_package(ghidorah-protocol CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE ghidorah::protocol)
+```
+
+C では `<ghidorah/protocol.h>`、C++ では `<ghidorah/protocol.hpp>` を include します。Windows の application は、`bin/` の DLL を exe と同じ directory に置くか、その directory を application の DLL の探索に登録してください。
+
+## Python から使う
+
+Python の `ghidorah-protocol` は protocol の送り手と受け手だけを持ち、`ghidorah` は mixer も持ちます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、`Sender`、`Receiver`、`StreamConfig`、`SampleFormat`、`ReceiverStats`、`StreamFormat`、`FormatMismatchStats`、`TimeoutError` は同じ型を再び公開します。
+
+二つの package の wheel は Windows と Linux の x86_64 向けで、Python 3.12 以上で使える abi3 です。それぞれの wheel に `.pyi` と `py.typed` が入り、IDE や型の検査の tool から API の型を参照できます。
+
+protocol だけを使う利用者は、OS に合う `ghidorah_protocol-VERSION-cp312-abi3-*.whl` 一つを取得し、次の command の `PROTOCOL_WHEEL` を取得した file の path に置き換えて install してください。
 
 ```console
-python -m pip install WHEEL_FILE
+python -m pip install PROTOCOL_WHEEL
+```
+
+Python では `import ghidorah_protocol` で使います。mixer を使う利用者は同じ Release の `ghidorah` の wheel も取得し、二つを一緒に install してください。
+
+```console
+python -m pip install PROTOCOL_WHEEL GHIDORAH_WHEEL
 ```
 
 ## 遠隔の制御の application を入れる
 
-利用者は Python 3.12 を用意し、同じ Release から次の二つの wheel を取得してください。`VERSION` は選んだ Release の version (tag の先頭の `v` を除いた値) に置き換えます。application は同じ version の `ghidorah` を必要とします。
+利用者は Python 3.12 を用意し、同じ Release から次の三つの wheel を取得してください。application は同じ version の `ghidorah` と `ghidorah-protocol` を必要とします。
 
 | OS | 取得する file |
 |---|---|
-| Windows x86_64 | `ghidorah-VERSION-cp312-abi3-win_amd64.whl` と `ghidorah_control-VERSION-py3-none-any.whl` |
-| Linux x86_64 | `ghidorah-VERSION-cp312-abi3-linux_x86_64.whl` と `ghidorah_control-VERSION-py3-none-any.whl` |
+| Windows x86_64 | `ghidorah_protocol-VERSION-cp312-abi3-win_amd64.whl`、`ghidorah-VERSION-cp312-abi3-win_amd64.whl` と `ghidorah_control-VERSION-py3-none-any.whl` |
+| Linux x86_64 | `ghidorah_protocol-VERSION-cp312-abi3-linux_x86_64.whl`、`ghidorah-VERSION-cp312-abi3-linux_x86_64.whl` と `ghidorah_control-VERSION-py3-none-any.whl` |
 
 Windows の利用者は、取得した file のある directory の PowerShell で実行します。
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install .\ghidorah-VERSION-cp312-abi3-win_amd64.whl .\ghidorah_control-VERSION-py3-none-any.whl
+python -m pip install .\ghidorah_protocol-VERSION-cp312-abi3-win_amd64.whl .\ghidorah-VERSION-cp312-abi3-win_amd64.whl .\ghidorah_control-VERSION-py3-none-any.whl
 ```
 
 Linux の利用者は、取得した file のある directory で実行します。
@@ -40,7 +79,7 @@ Linux の利用者は、取得した file のある directory で実行します
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./ghidorah-VERSION-cp312-abi3-linux_x86_64.whl ./ghidorah_control-VERSION-py3-none-any.whl
+python -m pip install ./ghidorah_protocol-VERSION-cp312-abi3-linux_x86_64.whl ./ghidorah-VERSION-cp312-abi3-linux_x86_64.whl ./ghidorah_control-VERSION-py3-none-any.whl
 ```
 
 pip は FastAPI、Uvicorn などの Python の依存も取得します。C++ の build の準備は要りません。application の wheel は Python の code と HTML、JavaScript、CSS を含み、Windows と Linux で同じ file を使います。

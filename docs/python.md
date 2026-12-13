@@ -1,135 +1,249 @@
-# Python から音声を送受信する
+# Python から mixer と音声の流れを使う
 
-package 名は `ghidorah` です。次の例は、同じ process の送り手と受け手を localhost でつなぎ、2 ch の音声を 3 block 送ります。
+package `ghidorah` は、C ABI を包む C++ の header による binding を提供します。利用者は Python 3.12 以上で、YAML と型を持つ構成から mixer を作れます。package 自体は command line の入口を持ちません。[遠隔の制御の application](control.md) は別の package です。
+
+protocol の送り手と受け手だけを使う利用者は、`ghidorah-protocol` を入れ、`import ghidorah_protocol` で使えます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、`StreamConfig`、`Sender`、`Receiver`、`SampleFormat`、`ReceiverStats`、`StreamFormat`、`FormatMismatchStats`、`TimeoutError` を同じ型として再び公開します。
+
+## network の音を送受信する
+
+次の program は、同じ process の送り手と受け手を localhost でつなぎ、2 ch の音を 3 block 送ります。
 
 ```python
-import ghidorah
+import ghidorah_protocol as gd
 
-config = ghidorah.StreamConfig(
-    sample_rate=48000,
-    channels=2,
-    sample_format=ghidorah.SampleFormat.FLOAT32,
-    buffer_ms=40,
-)
-with ghidorah.Receiver(config, bind_address="127.0.0.1", port=0) as receiver:
-    with ghidorah.Sender(config, destination="127.0.0.1", port=receiver.port) as sender:
-        samples = [0.25, -0.25] * (3 * sender.block_frames)
-        sender.write(samples)
+stream = gd.StreamConfig(48000, 2, sample_format=gd.SampleFormat.FLOAT32, buffer_ms=40)
+with gd.Receiver(stream, bind_address="127.0.0.1", port=0) as receiver:
+    with gd.Sender(stream, destination="127.0.0.1", port=receiver.port) as sender:
+        sender.write([0.25, -0.25] * (3 * sender.block_frames))
         for _ in range(128):
             received = receiver.read(timeout_ms=1000)
-            if all(abs(value - (0.25 if i % 2 == 0 else -0.25)) < 0.02
-                   for i, value in enumerate(received)):
+            if all(abs(value - (0.25 if index % 2 == 0 else -0.25)) < 0.02
+                   for index, value in enumerate(received)):
                 break
-        stats: ghidorah.ReceiverStats = receiver.statistics()
-        print("received samples:", len(received))
-        print("received packets:", stats.received_packets)
-
-print("library version:", ghidorah.version())
+        else:
+            raise RuntimeError("The receiver did not obtain the supplied audio")
+        print(len(received), receiver.statistics().received_packets)
+print(gd.version())
 ```
 
-`buffer_ms` は buffer の長さを ms で指定します。20 ms 以上 1,000 ms 以下の有限の値を受け、既定は 40 ms です。
-block の長さは 4 ms で、frame の数は sample rate から最も近い整数に丸めます。
-`sender.block_frames` と `receiver.block_frames` で、その frame の数を取得します。
-`write()` に渡す list と `read()` が返す list は、各時刻の全 ch の値を順に並べた float の list です。
-この例では、左と右の値を交互に並べ、3 block 分の 1,152 個の値を送ります。`read()` は毎回、1 block 分の 384 個の値を返します。
-受け手は、送り手と読み手の clock のずれを状態を保持する sample rate の変換で吸収し、全 ch の時間関係を保ちます。起動時には buffer と補間のための音が溜まるまで 0 を返します。変換を通るため、返る sample の値と block の境界は、送った音と完全には一致しません。
-`buffer_ms` は、補間の先読みの後に残る未読の音の量の時間平均の目標です。受け手は、最初の packet の到着が遅れた場合も、その後の音を受け、変換の比の範囲で有限の時間をかけて平均を目標に近づけます。
-`port=0` は OS に空いている port を選ばせ、`receiver.port` でその番号を取得します。
-`with` を抜けると送り手と受け手は閉じます。
+`StreamConfig` は sample rate、ch 数、sample の形式、`buffer_ms`、`max_datagram_bytes` を持ちます。sample の形式は `PCM16`、`PCM24`、`FLOAT32` です。既定は `FLOAT32`、40 ms、1200 byte で、buffer は有限の 20〜1000 ms を受けます。block は各 sample rate の 4 ms に最も近い整数の frame 数で、利用者は `sender.block_frames` と `receiver.block_frames` から読みます。
 
-| 名前 | 使い方 |
-|---|---|
-| `StreamConfig` | sample rate、ch の数、buffer の長さ (ms)、sample の形式を指定します |
-| `SampleFormat` | `PCM16`、`PCM24`、`FLOAT32` から送る sample の形式を選びます |
-| `Sender` | `block_frames` で block の frame の数を読み、`write(samples)` で音声を送り、`ping(timeout_ms)` で往復の時間を ms で取得します |
-| `Receiver` | `block_frames` で block の frame の数を読み、`read(timeout_ms)` で 1 block を受け取ります。待ち時間の上限は ms です |
-| `ReceiverStats` | `Receiver.statistics()` が返す統計です。`received_packets`、`missing_packets`、`late_packets`、`sender_sample_rate` を参照できます。`missing_packets` は、読んだ位置または保持できなくなった位置の欠けた fragment の数です。`late_packets` は、読んだ位置への到着、または保持範囲から外れた位置への到着として捨てた packet を数えます |
-| `version` | `version()` で library の version を取得します |
+利用者は、同じ時刻の全 ch の sample を順に並べた float の list を `write` に渡します。`read` は同じ並びで 1 block を返します。上の例は 1152 個の sample を送り、1 回の読みで 384 個を受けます。受け手は、buffer と補間に必要な音が溜まるまで 0 を返し、clock のずれを sample rate の変換で吸収します。受けた値と block の境界は、変換のために送った値と完全には一致しません。
 
-## 経路の作成と更新
+受け手の `statistics()` は `received_packets`、`missing_packets`、`late_packets`、`sender_sample_rate` を返します。`missing_packets` は確定した欠けた fragment 数、`late_packets` は読み終えた位置や保持範囲の外へ届いて捨てた packet 数です。送り手の `ping(timeout_ms)` は往復の時間を ms で返します。`with` は送り手と受け手を終了時に閉じます。
 
-YAML と組み立ての口は、同じ設定の検証と mixer を使います。
+`read(timeout_ms)` が時間切れになった時は、組み込みの `TimeoutError` を継承する `gd.TimeoutError` が発生します。`gd.version()` は library と package の version を返します。
+
+`statistics().format_mismatch` は `FormatMismatchStats` で、宣言と違う音の packet の累計 `packets`、宣言した形式 `expected`、最後に受けた不一致の形式 `received` を持ちます。形式の `StreamFormat` は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。不一致の音は使いません。累計は datagram ごとなので fragment と重複も数え、不正な packet は数えません。不一致を一度も受けていなければ `received` は `None` です。正しい形式の音が来ても履歴を消さず、受け手を作り直すと累計は 0 になります。二つの型は `ghidorah_protocol` と `ghidorah` で同じ物です。
+
+## 型を持つ構成を作る
+
+次の program は、一つの network port に `input` と `output` を宣言します。strip はその受ける側を指し、bus は出す側へ ch を割り当てます。
 
 ```python
-from ghidorah import Mixer, StripParameters
+import ghidorah as gd
 
-with Mixer.from_file("mixer.yaml") as mixer:
-    levels = mixer.level_reader()
-    before = mixer.parameters()
-    mixer.update_strip("voice", StripParameters(fader_db=-6, mute=False))
-    changes = mixer.parameters(before.revision)
-    values = levels.read()
-    stats = mixer.input_statistics("incoming")
-```
-
-YAML を使わずに組み立てる例は次のとおりです。
-
-```python
-from ghidorah import (Mixer, MixerConfig, StreamConfig, SampleFormat, AudioFormat, Strip, Bus, Send, NodeKind,
-                      EqParameters, DynamicsParameters, Insert)
-
-stream = StreamConfig(48000, 2, SampleFormat.FLOAT32, buffer_ms=40)
-config = MixerConfig(48000)
-config.network_input("incoming", stream, "0.0.0.0", 7000)
-config.network_output("outgoing", stream, "127.0.0.1", 7001)
-eq = EqParameters(48000)
+eq = gd.EqParameters(48000)
 eq.high_pass.enabled = True
 eq.high_pass.frequency_hz = 80
-dynamics = DynamicsParameters()
-dynamics.compressor.enabled = True
-inserts = [Insert(kind="eq", eq=eq), Insert(kind="dynamics", dynamics=dynamics)]
-config.strip(Strip("voice", "incoming", 0, 2, inserts=inserts, format=AudioFormat.STEREO))
-config.bus(Bus("main", 2, "outgoing", [0, 1], format=AudioFormat.STEREO))
-config.sends([Send("voice_to_main", NodeKind.STRIP, "voice", "main")])
-with Mixer(config) as mixer:
-    print(mixer.inputs(), mixer.outputs(), mixer.parameters())
+config = gd.MixerConfig(
+    48000,
+    clock=gd.ClockConfig(gd.ClockKind.OS),
+    ports=[gd.Port("peer", gd.PortKind.NETWORK,
+                   input=gd.NetworkSide("127.0.0.1", 0, 2),
+                   output=gd.NetworkSide("127.0.0.1", 7001, 2))],
+    strips=[gd.Strip("voice", "peer", 2, layout=gd.AudioFormat.STEREO,
+                     eq=eq, dynamics=gd.DynamicsParameters())],
+    buses=[gd.Bus("main", 2, "peer", [0, 1], layout=gd.AudioFormat.STEREO)],
+    sends=[gd.Send("mix", gd.NodeReference(gd.NodeKind.STRIP, "voice"), "main")],
+)
+# Parsing and writing a configuration do not open devices or sockets.
+recalled = gd.MixerConfig.from_yaml(config.to_yaml())
+with gd.Mixer(recalled) as mixer:
+    accepted = mixer.configuration()
+    assert mixer.apply_configuration(accepted) == gd.ApplyResult.UNCHANGED
+    print(mixer.ports())
+    print(mixer.port_state("peer", gd.PortSide.INPUT).receive_port)
+    reader = mixer.statistics_reader()
+    print(reader.read("peer", gd.PortSide.INPUT).total_missing_frames)
+
+    # The list and its values are owned copies. Assign the edited list back.
+    strips = accepted.strips
+    strips[0].parameters.fader_db = -6
+    accepted.strips = strips
+    assert mixer.apply_configuration(accepted) == gd.ApplyResult.APPLIED
+    assert mixer.configuration().strips[0].parameters.fader_db == -6
+
+    accepted.sample_rate = 96000
+    ports = accepted.ports
+    output = ports[0].output
+    output.sample_rate = 96000
+    ports[0].output = output
+    accepted.ports = ports
+    try:
+        mixer.apply_configuration(accepted)
+    except gd.RebuildRequiredError as error:
+        print("Rebuild permission is required:", error)
+    else:
+        raise RuntimeError("The rate change should require rebuild permission")
+    assert mixer.apply_configuration(accepted, allow_rebuild=True) == gd.ApplyResult.REBUILT
+    levels = mixer.level_reader()
+    print(levels.read())
+    levels.close()
 ```
 
-`Strip` と `Bus` の末尾の引数 `format` は `AudioFormat.MONO` (1 ch)、`AudioFormat.STEREO` (2 ch、左と右)、`AudioFormat.MULTI_MONO` (独立した mono の束) を受けます。省略時は `MULTI_MONO` です。形式と ch の数が合わない設定は拒否します。`SampleFormat` は外の音の sample の形式を示す別の列挙です。
+`MixerConfig` は `sample_rate`、`clock` と、`ports`、`strips`、`buses`、`sends` の list を持ちます。書かない欄は `None` で、既定を埋める前の object から読む値も `None` です。完全な構成では native が省いた値に既定を使い、差分の merge では今の値を保ちます。完全な構成の読み出しは、確定した設定値を返します。利用者は各 list を所有するコピーとして読み、編集した list 全体を代入します。port の `input` と `output` もコピーなので、利用者は編集した側を port に代入し、その port を持つ list を構成へ戻します。mixer は明示した `apply_configuration` または parameter の操作で設定を受け付けます。
 
-`StripParameters(input_gain_db=0, fader_db=0, mute=False, pan=0)` と `BusParameters(fader_db=0, mute=False)` は決まった位置の parameter を扱います。mono / stereo の strip の PAN は -100 (左) から +100 (右)、既定 0 (中央) です。`mixer.set_parameter("strips/voice/pan", -50)` で一つの値を変えられます。PAN は stereo bus への send にだけ効き、mono は等電力で振り、stereo は左右の釣り合いを変えます。係数と meter の位置は [mixer の説明](mixer.md) に記載しています。multi-mono は PAN を公開せず、共通の `StripParameters.pan` には使わない既定値 0 だけを受け付けます。
+| 型 | 必須の値と主な欄 |
+|---|---|
+| `Port(name, kind=None, *, input=None, output=None)` | 名前と `PortKind.DEVICE` / `NETWORK` / `RECORDER`。device と network は一方または両方、Recorder は output だけを指定します |
+| `NetworkSide(address=None, port=None, channels=None, sample_rate=None, ...)` | address、UDP port、ch 数。sample の形式、buffer、datagram の大きさも指定できます |
+| `DeviceInput(device=None, sample_rate=None, ...)` | Windows の device 名。mode、sample の形式、buffer、clock_group を指定できます |
+| `RecorderOutput(channels=None, directory=None)` | ch 数 (1〜64) と file を置く directory です |
+| `DirectOut(position, output=None, output_channels=None)` | `TapPosition.INPUT` / `PRE_FADER` / `POST_MUTE`、Recorder 名と ch の割り当てです |
+| `DeviceOutput(device=None, sample_rate=None, ...)` | Windows の device 名。mode、sample の形式、buffer を指定できます |
+| `Strip(name, input=None, channels=None, ...)` | port 名、ch 数。first_channel、direct_outs、parameters、inserts、eq、dynamics、layout も持ちます |
+| `Bus(name, channels=None, output=None, output_channels=None, ...)` | ch 数。任意の port 名、ch の割り当て、parameters、inserts、eq、dynamics、layout を持ちます |
+| `NodeReference(kind, name)` | 送り元の `NodeKind.STRIP` / `BUS` と名前です |
+| `Send(name, from_=None, to=None, gain_db=None, channels=None)` | 送り元と送り先 bus。完全な構成の `None` は native の既定の ch の対応、差分の merge の `None` は保持、空 list は接続なしです |
+| `ChannelGain(from_, to, gain_db=None)` | ch の組ごとの gain です |
+| `Insert(kind=None, *, name=None, clap=None)` | 種類は `clap`。名前を省くと native が決めます |
+| `ClapSettings(*, path=None, plugin_id=None, state=None)` | plugin の id、任意の file の path と state の `bytes` です |
 
-`update_strip` と `update_bus` は該当する parameter 全体を置き換えます。`update_sends` は send の列全体を置き換え、空の list で全ての send を外します。
+完全な構成の必須の値も constructor では省けますが、新しい entity の必須の値が欠けた完全な構成は native が拒否します。完全な構成で `sample_rate=None` の側は mixer の rate を使います。利用者が明示した 0 は無効です。device の設定は ch 数を受けず、`port_state` が実際の数を返します。`DeviceMode.EXCLUSIVE` が既定で、利用者は `SHARED` も選べます。
 
-send の `channels=None` は mono strip から stereo bus へ左右とも 0 dB でつなぎ、それ以外の組は同じ数の ch を同じ番号でつなぎます。`channels=[ChannelGain(source_channel, destination_channel, gain_db=0)]` は並べた組だけをつなぎます。空の list は ch をつなぎません。`inserts` は `Insert(name="", kind=種類, eq=None, dynamics=None)` の順序付きの列です。kind は `eq` または `dynamics` で、省略した settings は内部と同じ既定を使います。未知の種類は拒否します。
+`AudioFormat.MONO` は 1 ch、`STEREO` は 2 ch、`MULTI_MONO` は ch ごとに独立した mono の束です。strip と bus は `layout` に形式を持ち、省略時は `MULTI_MONO` です。`StripParameters` は input_gain_db、fader_db、mute、pan、delay_ms、`BusParameters` は fader_db、mute、delay_ms を持ちます。mono / stereo の strip は PAN を持ち、-100〜100、中央 0 を受けます。multi-mono は PAN を公開しません。
 
-`name` を省く時は `Insert(kind="eq")` のように種類を keyword で渡します。`Insert("eq")` と、種類を指定しない呼び出しは拒否します。明示名も含む種類ごとの出現順から `eq`、`eq-2`、`eq-3` と名付け、全ての明示名との重なりを避けます。strip と bus は別々に数えます。`reconfigure` でも変更後の列から名前を決め、一覧と REST に同じ名前を返します。
+`Insert("clap", clap=settings)` は名前を省いた CLAP の insert を作り、native は `clap`、`clap-2` のように処理順と明示名から名前を決めます。strip と bus の `eq` と `dynamics` は固定部品を表し、`None` なら省略です。`EqParameters()` と `DynamicsParameters()` の書かない parameter は `None` です。native は完全な構成で mixer の rate に合う既定を使います。`EqParameters(rate)` は、全設定を渡す既存の `update_eq` に使う rate の既定を内部に用意します。[mixer の説明](mixer.md#eq-と-dynamics) は、処理順と数値の範囲を説明します。
 
-`EqParameters(sample_rate)` は high_pass、low_shelf、peak1、peak2、high_shelf を持ち、`DynamicsParameters()` は expander、compressor、makeup、limiter を持ちます。動作中の全設定の置換は `update_eq(NodeKind.STRIP, "voice", "eq", eq)` と `update_dynamics(...)` です。一つの値なら `set_parameter("strips/voice/inserts/eq/high_pass/frequency_hz", 120)` を使えます。一覧の path と setter は同じ parameter の定義を使います。
+## 構成の差分を一括で渡す
 
-設定と snapshot は値をコピーするため、組み立てに渡した EqParameters や DynamicsParameters を後から変えても、動いている mixer は変わりません。明示した update または set_parameter で反映します。範囲と limiter の切り替えの扱いは [mixer の説明](mixer.md) に記載しています。
+利用者は `gd.Insert("clap", clap=gd.ClapSettings(path="/path/to/effect.clap", plugin_id="com.example.effect", state=b""))` で CLAP の insert を組み立てます。`state=None` は省略、`state=b""` は初期設定を使う明示値です。完全な構成の読み出しは現在の plugin state を `bytes` で返します。[CLAP の説明](mixer.md#clap-の-insert) は、id の探索と state の扱いを説明します。
 
-`parameters()` の snapshot は entity、parameter の名前・型・範囲・目標値、revision を持ちます。`parameters(previous.revision)` は最新の変更と除去の記録を返します。読む側はそれぞれ自分の revision を保持します。読み手と GIL の待ちで音の処理を待たせず、読む間隔を独立させるため、callback は使いません。
-
-strip と bus の `EntityInfo.format` は読み取り専用の `AudioFormat` です。send と insert では使わず、値は `MULTI_MONO` (0) です。mono / stereo strip の PAN は型 REAL、範囲 -100〜100、`order=3` として一覧に現れ、input gain 0、fader 1、mute 2 の後になります。PAN の変更は左右の係数を 5 ms で移し、変更後の目標値を revision に載せます。
-
-`snapshot.entities` の `EntityInfo` は、strip の入口を `input: str`、受ける ch の範囲を `first_channel: int` と `channels: int` に返します。bus の出口は `output: str`、bus の ch n を出口のどの ch へ渡すかは `output_channels: list[int]` です。ch は 0 から数えます。出口を持たない bus の値は `""` と `[]` です。該当しない欄は `""`、`0`、`[]` で、bus の `channels` も 0 です。名前は構成で指定した元の文字列です。構成変更後は新しい snapshot が変更後の値を返し、以前の snapshot は以前の値を保持します。接続の欄だけが変わった時も、変更した entity が revision に含まれます。
-
-`EntityInfo.order` と `ParameterInfo.order` は読み取り専用の `int` です。一覧自体は path 順です。同じ親を持つ insert を `order` の小さい順に並べると、insert の枠の処理順になります。番号は枠内で 0 から数え、insert 以外の entity では 0 です。parameter の番号は同じ entity の中で 0 から数え、EQ の帯域と dynamics の stage は [mixer の説明](mixer.md#実行中の操作と一覧) の処理順になります。同じ名前の insert が別の親にもある時は、entity の `path` を prefix にして parameter を選んでください。動いている間に insert の並びだけを変えた時も、差分の entity に新しい番号が現れます。以前の snapshot の番号は変わりません。
-
-各 parameter は `path` も持ちます。`mixer.set_parameter("strips/voice/fader_db", -6)` や `mixer.set_parameter("buses/main/mute", True)` で一つの値を変えられます。Python の bool は BOOL、float と bool 以外の int は REAL として扱います。型の違う値、一覧に無い path、無効な値は拒否し、revision を保ちます。
-
-`DeviceConfig(name, sample_rate, sample_format, buffer_ms=40, mode=DeviceMode.EXCLUSIVE)` は全ての native ch で device を開きます。ch の数は指定しません。`device_input` と `device_output` で一度宣言してから、strip と bus が範囲を選びます。`list_devices()` は名前、方向、全 ch の数、rate、登録された形式と device が受ける形式の診断を返します。
-
-`start`、`stop`、`close` は開始、停止、破棄です。`with` は開始し、抜ける時に破棄します。stop 後の start は新しい運転を作り、以前の LevelReader は以前の値を保持します。`check()` は回復できない非同期の失敗を例外にします。`receive_port(input)` は port 0 で開いた input の実際の port を返します。
-
-`input_statistics` と `output_statistics` は欠け、遅い packet、揺れを吸収できる幅、device の状態を返します。`LevelReader.read()` は、読み手が前回読んだ後に記録した音について、strip、send、bus、output の ch ごとの peak、RMS、超過数を返します。取得した snapshot、統計、level の値は mixer の破棄後も有効です。
-
-controller 操作は一つの mixer ごとに直列化してください。独立した LevelReader は音と並行して読めます。[C と C++ の mixer](mixer.md) に YAML、clock、device の復帰、meter の位置を記載しています。
-
-## 動いている mixer の構成を変える
-
-`Mixer.reconfigure(config)` は、既存の `MixerConfig` で作った変更後の構成全体をコピーして受けます。strip と bus の追加・削除と ch 数と音の形式、入口と出口の割り当て、insert の追加・削除・並びを変えられます。
+`ConfigurationOperation` の kind は `OperationKind.MERGE`、`RESET`、`REMOVE`、`ORDER` です。merge と reset は `MixerConfig` を渡します。`None` は未指定で、削除と reset はそれぞれの操作で指定します。false、0、空 list は未指定と異なります。次の program は四つの操作を一括で渡し、固定 EQ の値を変え、fader を既定に戻し、send を外して strip の順を指定します。
 
 ```python
-replacement = MixerConfig(48000)
-replacement.network_input("incoming", stream, "0.0.0.0", 7000)
-replacement.strip(Strip("voice", "incoming", 0, 2))
-replacement.bus(Bus("main", 2))
-replacement.sends([Send("voice_to_main", NodeKind.STRIP, "voice", "main")])
-mixer.reconfigure(replacement)
+import ghidorah as gd
+
+with gd.Mixer.from_yaml("""
+mixer: {sample_rate: 16000}
+clock: os
+ports: {peer: {kind: network, input: {address: 127.0.0.1, port: 0, channels: 2}}}
+strips:
+  voice: {input: peer, channels: 2, eq: {}, dynamics: {}}
+buses: {main: {channels: 2, eq: {}}}
+sends: {mix: {from: {strip: voice}, to: main}}
+""") as mixer:
+    eq = gd.EqParameters()
+    eq.peak1.gain_db = 6
+    edit = gd.MixerConfig(strips=[gd.Strip("voice", parameters=gd.StripParameters(fader_db=-9),
+                                        eq=eq)])
+    defaults = gd.MixerConfig(strips=[gd.Strip("voice", parameters=gd.StripParameters(fader_db=0))])
+    result = mixer.apply_patch([
+        gd.ConfigurationOperation(gd.OperationKind.MERGE, edit),
+        gd.ConfigurationOperation(gd.OperationKind.RESET, defaults),
+        gd.ConfigurationOperation(gd.OperationKind.REMOVE, path=["sends", "mix"]),
+        gd.ConfigurationOperation(gd.OperationKind.ORDER, path=["strips"], names=["voice"]),
+    ], allow_rebuild=False)
+    print(result, mixer.configuration().strips[0].parameters.fader_db)
 ```
 
-`reconfigure` は、同じ名前の物も、parameter、send の有無、gain の表を渡した構成の値で置き換えます。今の値を残す時は `mixer.parameters()` の一覧を読み、渡す構成の値を揃えてください。構造が同じ物について、mixer は処理状態と各 reader が前に読んだ後の計測値を保持します。値だけを変える時は、既存の 5 ms の移り方を使います。構造が変わる strip と bus は 5 ms で下げてから構成全体を切り替え、5 ms で戻します。
+reset は指定した欄だけを既定にし、上の例の fader は 0 になります。send の channels は、merge で `None` なら保持、`[]` なら接続なし、reset で `[]` を指定すれば既定の対応に戻ります。port の片側は `path=["ports", 名前, "input"]` または `"output"`、bus の出口は `path=["buses", 名前, "output"]` を remove で外します。native は最後の構成だけを検査し、無効な参照、輪、ch の重なり、資源を開けない失敗では元の構成を保ちます。値だけの変更と並べ替えは既存の実行層を通り、設定値と処理の状態を保ちます。
 
-呼び出しは準備と検査が成功して構成全体の反映を受け付けた時点で戻り、音への反映の完了は待ちません。続けて来た変更は順に扱います。`parameters(before.revision)` は、追加・削除した物と値の変化を一つの revision で返します。mixer の sample rate と clock は変更できず、不正な構成は `ValueError`、新しい口の open または start の失敗は `RuntimeError` で理由を返します。失敗した変更は元の構成を保ちます。同じ device の mode を変える時の制約と、C ABI に対応する動作は [mixer の説明](mixer.md#動いている構成を変える) を参照してください。
+## device と clock を宣言する
+
+次の例は構成を検査して YAML にするだけで、音声 device を開きません。利用者は device を使って mixer を作る時、`device` の値を Windows の一覧にある名前へ置き換えます。
+
+```python
+import ghidorah as gd
+
+config = gd.MixerConfig(
+    48000,
+    clock=gd.ClockConfig(gd.ClockKind.PORT, "capture", gd.PortSide.INPUT),
+    ports=[gd.Port("capture", gd.PortKind.DEVICE,
+                   input=gd.DeviceInput("Microphone", 16000,
+                                        sample_format=gd.SampleFormat.PCM16,
+                                        mode=gd.DeviceMode.SHARED, clock_group="array"))],
+    strips=[gd.Strip("voice", "capture", 1, layout=gd.AudioFormat.MONO)],
+)
+print(config.to_yaml())
+```
+
+`ClockKind.AUTOMATIC` は、strip の順で最初の録音 device を選び、該当する strip が無ければ OS を選びます。`ClockKind.PORT` は port と向きで device を選びます。network の出す側は、mixer の sample rate と選んだ clock で block を送ります。
+
+同じ clock で動く録音 device は、同じ `clock_group` の名前を持つ `DeviceInput` で宣言します。mixer は group の clock 補正を共有します。利用者は完全な構成から group の指定を外す時、clock_group に `None` を設定します。差分では reset で clock_group を指定します。network と device の出す側は clock_group を受けません。
+
+## 完全な構成を読む、反映する、保存する
+
+`mixer.configuration()` は、受理済みの完全な `MixerConfig` を返します。`mixer.to_yaml()`、`MixerConfig.from_yaml(text)`、`MixerConfig.from_file(path)`、`config.to_yaml()` は、同じ構成と名前、順、parameter、選んだ clock、宣言した port を保ちます。利用者は、完全な読み出しをそのまま `apply_configuration` に渡せます。構成には計測値、device の実際の ch 数、port 0 の実際の受信番号を含めません。
+
+`apply_configuration(config, allow_rebuild=False)` は、一度の構成の全てを受け付けるか拒否します。返り値は `ApplyResult.UNCHANGED`、`APPLIED`、`REBUILT` です。同じ構成は何も変えず、live で反映できる変更は音を止めずに反映します。native が作り直しを要すると判定し、利用者が許さなかった時は、呼び出しは `RebuildRequiredError` を投げ、元の構成を保ちます。この例外は `ValueError` の派生です。`ApplyResult.REBUILD_REQUIRED` は、C ABI の拒否の結果に対応する値 4 です。
+
+利用者が `allow_rebuild=True` を渡すと、mixer は必要な時だけ作り直します。作り直す間は音が止まります。無効な設定は `ValueError`、資源を開けない失敗は `RuntimeError` で理由を返し、元の mixer を保ちます。mixer は、資源を開けない失敗を受けて自動的に作り直しへ切り替えません。
+
+## 一覧、値一つの操作、状態と計測
+
+利用者は `mixer.set_parameter_text("buses/main/inserts/effect/41", "250.00 ms")` で、CLAP の plugin の表示と同じ単位の文字を値に変えて書けます。plugin の `text_to_value` が文字を変換し、native は数値の書き込みと同じ範囲の検査と反映を行います。変換を持たない parameter、変換できない文字、範囲を外れる変換結果は `ValueError` で理由を返し、値を変えません。この操作も plugin の main thread で呼びます。
+
+`ParameterInfo.accepts_text` は、同じ snapshot の `value_text` を plugin が値に変換できた時に `True` を返します。一覧の読み出しは変換結果を捨て、値を書きません。callback、表示の文字、またはその文字の変換が無い時と、組み込みの parameter、削除された行では `False` です。書けるかどうかは別に `writable` で確かめます。`accepts_text` が変わると、数値が同じでも parameter の revision が進みます。
+
+CLAP の parameter は `name` と path に十進文字列の parameter id を使い、`display_name` に表示名を返します。`writable=False` の出力の parameter は読むことができ、書く操作は拒否されます。`order` は plugin が列挙した順を示します。一覧と state はその時の plugin の値を返します。
+
+`ParameterInfo` は plugin の `default_value`、CLAP の flag をそのまま持つ `clap_flags`、`/` で階層を表す `module` を返します。`value_text` は同じ snapshot の `real_value` を表示する文字列で、plugin が変換できない時は `None` です。`value_texts` は `value` と `text` を持つ読み取り専用の `ParameterValueText` の list で、`STEPPED` の範囲の全整数値が 256 個以下なら、文字列を得られた値だけを持ちます。それを超える範囲と連続値には空の list を返し、現在値の文字列は別に返します。組み込みの parameter は `default_value=None`、`clap_flags=0`、`module=""`、`value_text=None` と空の list を返します。plugin が文字列や属性を変えて rescan を求めると、数値が同じでも `parameters(previous.revision)` に変化した parameter が現れます。
+
+`ClapSettings(ahead_blocks=N)` は 0〜250 の整数を受け、既定の 0 では同期して処理します。1 以上では別の thread が処理し、N block の遅延が加わります。`ahead_blocks=None` は差分での省略、0 は明示値です。一覧の insert は `ahead_blocks` と N を含む `latency_frames` を返します。先行処理中の parameter の変更は、その道を短く 0 へ下げてから反映します。同期処理中は次の block で反映します。
+
+CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成の変更、state の保存と復元、close、plugin の parameter と GUI の操作を program の main thread で行い、その loop から `mixer.check()` を周期的に呼びます。`check()` は plugin の main-thread callback、timer、POSIX の file descriptor の通知と Windows の window の message を処理します。plugin を持たない mixer の controller の操作は、従来どおり直列に行います。
+
+利用者は `mixer.open_insert_gui(gd.NodeKind.BUS, "main", "effect")` で、指定した insert の native GUI を mixer のアプリが動く Windows の desktop に開き、`close_insert_gui` に同じ引数を渡して閉じます。strip は `gd.NodeKind.STRIP` で指定します。同じ plugin の複数の insert は別の window を持ちます。GUI の拡張、埋め込み、desktop が使えない時は、開く操作が `ValueError` で理由を返します。Linux の native GUI には対応していません。一覧の insert の `gui_open` と revision の差分で開閉を追えます。開閉状態は構成と YAML に含みません。insert の削除、plugin の restart、mixer の作り直し、stop、close で GUI を閉じます。
+
+`mixer.parameters()` は entity と parameter の名前、path、型、範囲、目標値、revision を返します。`mixer.parameters(previous.revision)` は変わった値と削除の記録を返します。利用者は読み手ごとに revision を保持します。一覧の path は先頭の `/` を持たず、名前の中の `/` と `%` を含め UTF-8 の要素として percent encode 済みです。
+
+`EntityInfo.layout` は strip / bus の形式、`channels` はそれぞれの構成の ch 数です。strip は input、first_channel、direct_outs、bus は output と output_channels を持ちます。出口のない bus は空の名前と空 list を返します。insert は parent_kind、parent_name、insert_kind、枠内の order を持ちます。EQ と dynamics の parameter は strip / bus entity に帰属し、name は `eq/peak1/gain_db`、path は `strips/voice/eq/peak1/gain_db` の形です。`ParameterInfo.order` は同じ entity 内で input gain、EQ、dynamics、delay、fader、mute、PAN の処理順で、範囲の端を含むかは minimum_inclusive / maximum_inclusive が示します。以前に得た snapshot は、構成を変えた後も自分の値を保ちます。
+
+利用者は `mixer.set_parameter("strips/voice/fader_db", -6)` と `mixer.set_parameter("buses/main/mute", True)` で一つの値を変えられます。bool は BOOL、float と bool 以外の int は REAL として扱います。native は型と範囲を検査し、拒否した時は値と revision を保ちます。`update_strip` / `update_bus` は parameter 全体、`update_sends` は send の list 全体、`update_eq(kind, node, parameters)` / `update_dynamics(kind, node, parameters)` は指定した strip または bus の固定部品の全設定を変えます。
+
+`mixer.ports()` は PortInfo の list (`name`、`kind`、`has_input`、`has_output`) を返します。`mixer.port_state(name, PortSide.INPUT / OUTPUT)` は、実際の channels、receive_port、device と clock_device の停止と理由を返します。
+
+利用者は `mixer.statistics_reader()` を読み手ごとに作り、`reader.read(name, side)` を選んだ間隔で呼びます。missing_frames / late_packets はその読み手の前の読みからの増分、total_missing_frames / total_late_packets は累計です。jitter_margin_ms は揺れを吸収できる幅、device / clock_device は停止の状態と理由です。各累計は現在の counter の履歴の値で、port の資源や入力の read view の live の交代でも 0 から始まります。reader は各 counter の履歴を識別して交代した counter だけを 0 を基準に読み、保った履歴の前回値を保ちます。古い履歴の未読の値は繰り越しません。reader は作り直しと stop 後の start にも対応し、別の読み手の値を消費しません。
+
+network の入口は `mixer.port_state(name, side).format_mismatch` と `reader.read(name, side).format_mismatch` に、受け手と同じ不一致の累計と形式を返します。network の入口以外は `packets=0`、`expected=None`、`received=None` です。device の ch の数が停止前と違って戻った時は、その device を mixer を作り直すまで復帰させず、名前、前と後の ch の数と作り直す必要を `device.reason` と log に示します。
+
+利用者は `mixer.level_reader()` で、読み手ごとの peak、RMS、samples、exceeded_samples、total_exceeded_samples を得ます。native の無音は `-inf` で、samples が 0 なら前の読みから音を記録していません。利用者は mixer を作り直した後、新しい運転の level reader を取り直します。以前の reader は以前の運転の記録を保持し、`close()` で閉じられます。
+
+`start` は開始、`stop` は停止、`close` は破棄です。`with Mixer(...)` は開始し、終了時に破棄します。利用者は一つの mixer の controller の操作を直列に行います。独立した reader は音の処理と並行して読めます。構成、snapshot、取得した測定値は所有するコピーですが、statistics reader は mixer の破棄後に読むと理由付きで拒否します。
+
+`StripParameters(delay_ms=12.5)` と `BusParameters(delay_ms=12.5)` は、node の全ての ch を同じ時間だけ遅らせます。単位は ms、範囲は 0〜3000、完全な構成での既定は 0 です。`None` は差分での省略を表します。利用者は `mixer.set_parameter("strips/voice/delay_ms", 12.5)` で動作中に変更でき、一覧と変化の知らせ、完全な構成、YAML は同じ値を返します。[内蔵の delay](mixer.md#内蔵の-delay) は処理順と変更時の音を説明します。
+
+## Recorder の操作
+
+[Recorder の設定例](mixer.md#mixer-の音を-file-に録る) のように宣言した mixer では、次の操作で録音します。
+
+```python
+mixer.start_recorder("ISO", "take-01")
+state = mixer.recorder_state("ISO")
+print(state.recording, state.folder)
+mixer.stop_recorder("ISO")
+```
+
+`start_recorders([gd.RecorderStart("ISO"), gd.RecorderStart("mix")])` は、指定した複数の Recorder を同じ frame から始めます。`RecorderStart(port, name="")` と `start_recorder(port, name="")` の名前を省くと、native は時差付きの時刻、Recorder 名と時刻の小数部分から folder 名を作ります。指定した名前の folder が既にある時は、録り始めを拒否します。
+
+`RecorderState` は `recording`、`folder`、`reason`、`finalized`、`start_frame`、`frames`、`files`、`gaps` を持ちます。`start_frame` は mixer の開始位置、`frames` は writer が書き終えた frame の数です。各 gap は録音開始からの `frame` と長さ `frames` を持ちます。`finalized` は header と説明の file を閉じ終えたかを示します。録音中の値と停止後の値は構成に含みません。
+
+型で組み立てる時は `gd.Port("ISO", gd.PortKind.RECORDER, output=gd.RecorderOutput(channels=2, directory="recordings"))` を使います。strip の `direct_outs` は `gd.DirectOut(gd.TapPosition.INPUT, "ISO", [0, 1])` などの list です。`None` と `direct_outs=[]` は MERGE の差分で今の対応を保ちます。全ての位置を外す時は、`direct_outs=[]` を選んだ RESET、または空の list を持つ完全な構成を使います。一覧の strip の `EntityInfo.direct_outs` も同じ値を返します。
+
+## Player の操作
+
+利用者は `gd.Port("take", gd.PortKind.PLAYER, input=gd.PlayerInput(channels=2))` で Player を宣言します。[YAML の設定例](mixer.md#file-を-mixer-の入口として流す) と同じ構成です。mixer を始めてから、Recorder の録音の folder または一つの音の file を指定します。
+
+```python
+mixer.start()
+mixer.start_player("take", "recordings/take-1")
+state = mixer.player_state("take")
+mixer.stop_player("take")
+mixer.start_players([gd.PlayerStart("take", "music.wav", loop=True)])
+```
+
+`loop` の既定は False で、終わりに達すると音が 0 になり、`PlayerState.ended` と `reason == "end of file"` を返します。複数の `PlayerStart` を一度に渡すと、全ての Player の全 ch が同じ mixer の frame から始まります。ch の数が port と違う file と、受けない sample の形式は、理由を返して拒否します。
+
+`PlayerState` は playing、loop、ended、path、reason、sample_rate、start_frame、position_frames、total_frames、gaps を持ち、mixer を閉じた後も読める値の copy です。位置と全長は file の sample_rate の frame です。`start_frame` と `PlaybackGap.frame` / `frames` は mixer の frame を使い、gap の位置は Player の開始から数えます。file の読み込みが間に合わない位置では音を 0 にして位置を進め、読み込みの失敗はその Player だけを止めます。再生状態と file の path は、保存する構成に含みません。
