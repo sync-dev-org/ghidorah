@@ -311,7 +311,7 @@ h3 { font-size: 18px; font-weight: 900; line-height: 1.6; word-break: auto-phras
       <figure class="hero-shot">
         <div class="window">
           <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>127.0.0.1:8000</span></div>
-          <img src="img/console.webp" width="2200" height="1885" fetchpriority="high" alt="ブラウザで開いた ghidorah の卓の画面。左に音を受ける四つの channel strip (CALL、GUEST、HOST、MUSIC)、中央に音をまとめる三つの bus (HALL、REC、STREAM)、右に三つの出口 (speakers、broadcast、recorder) が並び、各列に縦の fader と緑の meter がある。">
+          <img src="img/console.webp" width="2428" height="1954" fetchpriority="high" alt="ブラウザで開いた ghidorah の卓の画面。左に音を受ける四つの channel strip (CALL、GUEST、HOST、MUSIC)、中央に音をまとめる三つの bus (HALL、REC、STREAM)、右に三つの出口 (speakers、broadcast、recorder) が並び、各列に縦の fader と緑の meter がある。">
         </div>
         <figcaption class="cap"><b>Console</b><span>ブラウザで開いた ghidorah の卓。</span></figcaption>
       </figure>
@@ -348,9 +348,9 @@ httpx.put(<span class="c">f"{mixer}/strips/GUEST/mute"</span>, json={<span class
         </div>
         <figure class="remote-shot">
           <div class="shot">
-            <img src="img/remote-change.webp" width="800" height="1489" loading="lazy" decoding="async" alt="卓の画面の、GUEST、HOST、MUSIC の三つの列の拡大。GUEST の MUTE が光り、MUSIC の fader が -14 まで下がっている。">
-            <span class="ring" style="left:17.7%; top:55.8%" aria-hidden="true"><span class="no">1</span></span>
-            <span class="ring" style="left:75%; top:91%" aria-hidden="true"><span class="no">2</span></span>
+            <img src="img/remote-change.webp" width="714" height="1878" loading="lazy" decoding="async" alt="卓の画面の、GUEST、HOST、MUSIC の三つの列の拡大。GUEST の MUTE が光り、MUSIC の fader が -14 まで下がっている。">
+            <span class="ring" style="left:16.7%; top:40.4%" aria-hidden="true"><span class="no">1</span></span>
+            <span class="ring" style="left:75.9%; top:65.0%" aria-hidden="true"><span class="no">2</span></span>
           </div>
           <figcaption class="cap"><b>Follow</b><span>別の PC の program が値を変えた直後の、開いていた卓の画面。</span></figcaption>
         </figure>
@@ -368,64 +368,64 @@ httpx.put(<span class="c">f"{mixer}/strips/GUEST/mute"</span>, json={<span class
           <h2 id="mixer-title" lang="en">Everything<br>a mixer needs.</h2>
           <p class="h-ja">insert 付きの channel strip と bus。卓に要る物が、一通りそろう。</p>
         </div>
-        <p class="lede">入口の音を受ける channel strip にも、音をまとめる bus にも、EQ と dynamics を差せる insert の枠があります。send、PAN、mute、fader、meter まで、卓の部品を一通り持つ本物の mixer です。決まった主出力はなく、どの bus にも出口を割り当てられます。</p>
+        <p class="lede">入口の音を受ける channel strip にも、音をまとめる bus にも、CLAP の insert の枠と、その後に決まった順で置く EQ、dynamics、delay があります。send、PAN、mute、fader、meter まで、卓の部品を一通り持つ本物の mixer です。決まった主出力はなく、どの bus にも出口を割り当てられます。</p>
       </div>
 
       <div class="anatomy">
         <figure class="part">
           <h3>Channel strip</h3>
           <div class="column">
-            <img src="img/strip-column.webp" width="240" height="1978" loading="lazy" decoding="async" alt="HOST の channel strip の列を、上から下まで写した画像。名前の表示、入口 stage の ch 0、input gain、EQ と Dynamics の insert、PAN、MUTE、fader と meter、HALL、REC、STREAM への send が並ぶ。">
-            <span class="no" style="top:4.3%" aria-hidden="true">1</span>
-            <span class="no" style="top:11.4%" aria-hidden="true">2</span>
-            <span class="no" style="top:17.1%" aria-hidden="true">3</span>
-            <span class="no" style="top:25%" aria-hidden="true">4</span>
+            <img src="img/strip-column.webp" width="240" height="1880" loading="lazy" decoding="async" alt="HOST の channel strip の列を、上から下まで写した画像。名前の表示、入口 stage の ch 0、input gain、insert の枠、EQ と Dynamics、PAN、MUTE、fader と meter、HALL、REC、STREAM への send が並ぶ。">
+            <span class="no" style="top:4.4%" aria-hidden="true">1</span>
+            <span class="no" style="top:11.2%" aria-hidden="true">2</span>
+            <span class="no" style="top:17.2%" aria-hidden="true">3</span>
+            <span class="no" style="top:25.1%" aria-hidden="true">4</span>
             <span class="no" style="top:33.6%" aria-hidden="true">5</span>
             <span class="no" style="top:40.4%" aria-hidden="true">6</span>
-            <span class="no" style="top:65.7%" aria-hidden="true">7</span>
-            <span class="no" style="top:94.3%" aria-hidden="true">8</span>
+            <span class="no" style="top:65.9%" aria-hidden="true">7</span>
+            <span class="no" style="top:94.5%" aria-hidden="true">8</span>
           </div>
           <ol class="legend">
-            <li style="top:4.3%"><span><b>1</b> 名前と、音量と peak の表示</span></li>
-            <li style="top:11.4%"><span><b>2</b> 入口と ch の範囲</span></li>
-            <li style="top:17.1%"><span><b>3</b> input gain</span></li>
-            <li style="top:25%"><span><b>4</b> insert の枠。EQ と dynamics を好きな順に</span></li>
+            <li style="top:4.4%"><span><b>1</b> 名前と、音量と peak の表示</span></li>
+            <li style="top:11.2%"><span><b>2</b> 入口と ch の範囲</span></li>
+            <li style="top:17.2%"><span><b>3</b> input gain</span></li>
+            <li style="top:25.1%"><span><b>4</b> CLAP の insert の枠、その後に EQ、dynamics、delay</span></li>
             <li style="top:33.6%"><span><b>5</b> PAN</span></li>
             <li style="top:40.4%"><span><b>6</b> mute</span></li>
-            <li style="top:65.7%"><span><b>7</b> fader と、peak と RMS の meter</span></li>
-            <li style="top:94.3%"><span><b>8</b> bus ごとの send の量</span></li>
+            <li style="top:65.9%"><span><b>7</b> fader と、peak と RMS の meter</span></li>
+            <li style="top:94.5%"><span><b>8</b> bus ごとの send の量</span></li>
           </ol>
         </figure>
         <figure class="part">
           <h3>Bus</h3>
           <div class="column">
-            <img src="img/bus-column.webp" width="260" height="1975" loading="lazy" decoding="async" alt="HALL の bus の列を、上から下まで写した画像。名前の表示、send で受けている CALL、GUEST、HOST、MUSIC、insert の枠、MUTE、fader と meter、send を足す口と出口 speakers が並ぶ。">
-            <span class="no" style="top:4.3%" aria-hidden="true">1</span>
-            <span class="no" style="top:11.4%" aria-hidden="true">2</span>
-            <span class="no" style="top:22.7%" aria-hidden="true">3</span>
+            <img src="img/bus-column.webp" width="248" height="1880" loading="lazy" decoding="async" alt="HALL の bus の列を、上から下まで写した画像。名前の表示、send で受けている CALL、GUEST、HOST、MUSIC、CLAP の insert の枠、EQ、Dynamics、MUTE、fader と meter、send を足す口と出口 speakers が並ぶ。">
+            <span class="no" style="top:4.4%" aria-hidden="true">1</span>
+            <span class="no" style="top:11.2%" aria-hidden="true">2</span>
+            <span class="no" style="top:25.1%" aria-hidden="true">3</span>
             <span class="no" style="top:40.4%" aria-hidden="true">4</span>
-            <span class="no" style="top:65.7%" aria-hidden="true">5</span>
-            <span class="no" style="top:92.8%" aria-hidden="true">6</span>
+            <span class="no" style="top:65.9%" aria-hidden="true">5</span>
+            <span class="no" style="top:94.5%" aria-hidden="true">6</span>
           </div>
           <ol class="legend">
-            <li style="top:4.3%"><span><b>1</b> 名前と、音量と peak の表示</span></li>
-            <li style="top:11.4%"><span><b>2</b> send で受けている列</span></li>
-            <li style="top:22.7%"><span><b>3</b> insert の枠</span></li>
+            <li style="top:4.4%"><span><b>1</b> 名前と、音量と peak の表示</span></li>
+            <li style="top:11.2%"><span><b>2</b> send で受けている列</span></li>
+            <li style="top:25.1%"><span><b>3</b> CLAP の insert の枠、EQ、dynamics、delay</span></li>
             <li style="top:40.4%"><span><b>4</b> mute</span></li>
-            <li style="top:65.7%"><span><b>5</b> fader と、peak と RMS の meter</span></li>
-            <li style="top:92.8%"><span><b>6</b> 別の bus への send と、出口の割り当て</span></li>
+            <li style="top:65.9%"><span><b>5</b> fader と、peak と RMS の meter</span></li>
+            <li style="top:94.5%"><span><b>6</b> 別の bus への send と、出口の割り当て</span></li>
           </ol>
         </figure>
       </div>
 
       <div class="pair">
         <figure>
-          <div class="shot"><img src="img/eq.webp" width="1200" height="503" loading="lazy" decoding="async" alt="HOST の insert の EQ の画面。5 つの帯域が並び、100 Hz より下を切る帯域と、3200 Hz を 3 dB 持ち上げる帯域が入っている。"></div>
-          <figcaption class="cap"><b>EQ</b><span>insert の EQ。5 つの帯域を、一つずつ入れたり外したり。</span></figcaption>
+          <div class="shot"><img src="img/eq.webp" width="1288" height="540" loading="lazy" decoding="async" alt="HOST の固定 EQ の画面。5 つの帯域が並び、100 Hz より下を切る帯域と、3200 Hz を 3 dB 持ち上げる帯域が入っている。"></div>
+          <figcaption class="cap"><b>EQ</b><span>strip と bus に一つずつある EQ。5 つの帯域を、一つずつ入れたり外したり。</span></figcaption>
         </figure>
         <figure>
-          <div class="shot"><img src="img/dynamics.webp" width="1200" height="540" loading="lazy" decoding="async" alt="HOST の insert の dynamics の画面。expander、compressor、makeup、limiter が並び、compressor と limiter が入っている。"></div>
-          <figcaption class="cap"><b>Dynamics</b><span>insert の dynamics。gate を含む expander、compressor、makeup、limiter。</span></figcaption>
+          <div class="shot"><img src="img/dynamics.webp" width="1288" height="580" loading="lazy" decoding="async" alt="HOST の固定 dynamics の画面。expander、compressor、makeup、limiter が並び、compressor と limiter が入っている。"></div>
+          <figcaption class="cap"><b>Dynamics</b><span>strip と bus に一つずつある dynamics。gate を含む expander、compressor、makeup、limiter。</span></figcaption>
         </figure>
       </div>
 
@@ -514,21 +514,22 @@ httpx.put(<span class="c">f"{mixer}/strips/GUEST/mute"</span>, json={<span class
       <div class="sec-head">
         <div>
           <p class="label"><span class="led" aria-hidden="true"></span>Install<span class="jp">導入</span></p>
-          <h2 id="install-title" lang="en">Two wheels,<br>one command.</h2>
-          <p class="h-ja">wheel を二つ入れて、一行で卓が開く。</p>
+          <h2 id="install-title" lang="en">Three wheels,<br>one command.</h2>
+          <p class="h-ja">wheel を三つ入れて、一行で卓が開く。</p>
         </div>
-        <p class="lede">GitHub の Release から、使う OS の ghidorah の wheel と、卓の画面の wheel を取って入れるだけ。一行で起動すれば、ブラウザに卓が開きます。使い方は、公開用の repository の文書にまとめています。</p>
+        <p class="lede">GitHub の Release から、使う OS の ghidorah-protocol と ghidorah の wheel と、卓の画面の wheel を取って入れるだけ。一行で起動すれば、ブラウザに卓が開きます。使い方は、公開用の repository の文書にまとめています。</p>
       </div>
 
       <div class="split">
         <div>
           <p class="code-head"><span>Python</span><span>Windows · Linux</span></p>
-<pre class="code"><code><span class="c"># GitHub の Release から、二つの wheel を取った後</span>
-python -m pip install GHIDORAH_WHEEL CONTROL_WHEEL
+<pre class="code"><code><span class="c"># GitHub の Release から、三つの wheel を取った後</span>
+python -m pip install PROTOCOL_WHEEL GHIDORAH_WHEEL CONTROL_WHEEL
 
 <span class="c"># 卓を起動し、ブラウザで http://127.0.0.1:8000/ を開く</span>
 python -m ghidorah_control mixer.yaml</code></pre>
-          <p class="note">GHIDORAH_WHEEL は使う OS の <code>ghidorah-&lt;version&gt;-cp312-abi3-*.whl</code>、CONTROL_WHEEL は <code>ghidorah_control-&lt;version&gt;-py3-none-any.whl</code> の path に置き換えます。mixer.yaml は、卓の設定 file です。</p>
+          <p class="note">PROTOCOL_WHEEL は使う OS の <code>ghidorah_protocol-&lt;version&gt;-cp312-abi3-*.whl</code>、GHIDORAH_WHEEL は <code>ghidorah-&lt;version&gt;-cp312-abi3-*.whl</code>、CONTROL_WHEEL は <code>ghidorah_control-&lt;version&gt;-py3-none-any.whl</code> の path に置き換えます。mixer.yaml は、卓の設定 file です。</p>
+          <p class="note">protocol の送受信だけを Python に組み込む時は、<code>python -m pip install PROTOCOL_WHEEL</code> で wheel 一つを入れ、<code>import ghidorah_protocol</code> で使えます。C と C++ 向けには、共有 library と header を持つ <code>ghidorah-protocol-&lt;version&gt;-windows-x86_64.zip</code> と <code>ghidorah-protocol-&lt;version&gt;-linux-x86_64.tar.gz</code> を配ります。</p>
           <div class="actions install-actions">
             <a class="btn" href="https://github.com/sync-dev-org/ghidorah">文書を読む <svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 9 9 3M4.5 3H9v4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
             <a class="link" href="https://github.com/sync-dev-org/ghidorah/releases">Releases <svg class="ext" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 9 9 3M4.5 3H9v4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
