@@ -205,6 +205,8 @@ C++ の操作は `generator_settings(port)`、`update_generator(port, GeneratorI
 
 clock は `os`、または `{port: 名前, side: input}` / `output` で device を指します。省略時は、strip の記載順で最初の録音 device を使い、そのような strip が無ければ OS を使います。network の出す側は mixer の rate と選んだ clock で block を送ります。device を clock に選んだ mixer は、その device の callback が進んだ分を使い、OS の時刻で送信時刻を決めません。
 
+録音 device が動作中に音の一部を渡さず、録音の位置を進めることがあります。欠けた長さがその入口の `buffer_ms` 以下なら、mixer は同じ長さの 0 を入れ、後に届いた音を device が示した位置の差どおりに置きます。録音 device が mixer の clock の場合は、clock も欠けた長さだけ進みます。入口の buffer を超える欠けでは、mixer は量を統計と log に示します。その後の音の位置は保証しません。
+
 次の構成は二つの録音 device の clock_group を宣言します。検査は device を開かないので、利用者は実際に mixer を動かす前に device の名前を Windows の一覧から選びます。
 
 ```yaml
@@ -540,6 +542,8 @@ LevelReader は登録後または前の読みの後の音を、読み手ごと�
 C は `ghidorah_mixer_level_reader`、`ghidorah_level_reader_count` / `read`、`ghidorah_level_reader_destroy` を使います。C++ / Python は `level_reader()` と reader の `read()` を使います。利用者は mixer を作り直した後、新しい運転の level reader を取り直します。以前の reader は以前の運転の記録を保持し、安全に破棄できます。
 
 StatisticsReader は port と向きごとに、missing_frames / late_packets の増分、total_missing_frames / total_late_packets の累計、jitter_margin_ms、device / clock_device の停止と理由を返します。増分は登録後、またはその読み手の同じ port と向きの前の読みの後からの値です。C は `ghidorah_mixer_statistics_reader` と `ghidorah_statistics_reader_read` / `destroy`、C++ / Python は `statistics_reader()` と `read(name, side)` を使います。各累計は現在の counter の履歴の値です。port の資源や入力の read view の live の交代でも、counter は独立して 0 から数え始めます。native の reader はその履歴の交代を識別し、交代した counter だけを 0 を基準に読み、保った履歴の前回値を保ちます。古い履歴の未読の値は新しい履歴へ繰り越しません。各 reader は他の reader の増分を消費しません。
+
+`capture_missing_frames` と `capture_missing_ms` は、録音 device が渡さなかった音の長さの増分です。`total_capture_missing_frames` と `total_capture_missing_ms` は累計です。入口の buffer 以下の欠けを 0 で埋めた場合も、この統計に加わります。読み取りの期限に間に合った 0 は mixer の音として処理され、`missing_frames` は増えません。録音 device の無音状態は、device が実際に渡した音で判定します。
 
 network の入口は、宣言した ch の数、sample rate、sample の形式、block の長さと違う packet を音に使いません。C は `ghidorah_protocol_receiver_format_mismatch_statistics`、`ghidorah_mixer_port_format_mismatch_statistics` または `ghidorah_statistics_reader_format_mismatch_read` で `ghidorah_protocol_format_mismatch_stats` を得ます。既存の C の状態と統計の struct の配置は変わりません。C++ と Python は受け手の統計、port の状態、統計の読みの `format_mismatch` に同じ値を返します。`packets` は受け手の現在の履歴の累計で、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。fragment と重複は datagram ごとに数え、不正な packet は数えません。C と C++ の `received` は不一致を受けるまで 0、Python は `None` です。network の入口以外では、累計と形式の数値は 0 です。
 

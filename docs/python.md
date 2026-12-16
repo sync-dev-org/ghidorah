@@ -207,6 +207,8 @@ CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成
 
 利用者は `mixer.statistics_reader()` を読み手ごとに作り、`reader.read(name, side)` を選んだ間隔で呼びます。missing_frames / late_packets はその読み手の前の読みからの増分、total_missing_frames / total_late_packets は累計です。jitter_margin_ms は揺れを吸収できる幅、device / clock_device は停止の状態と理由です。各累計は現在の counter の履歴の値で、port の資源や入力の read view の live の交代でも 0 から始まります。reader は各 counter の履歴を識別して交代した counter だけを 0 を基準に読み、保った履歴の前回値を保ちます。古い履歴の未読の値は繰り越しません。reader は作り直しと stop 後の start にも対応し、別の読み手の値を消費しません。
 
+録音 device が渡さなかった音の量は `capture_missing_frames` と `capture_missing_ms` が増分を、`total_capture_missing_frames` と `total_capture_missing_ms` が累計を返します。入口の buffer 以下の欠けは、mixer が同じ長さの 0 で埋めて後続の録音位置を保ちます。[mixer の統計と device の復帰](mixer.md#meter統計device-の復帰)
+
 network の入口は `mixer.port_state(name, side).format_mismatch` と `reader.read(name, side).format_mismatch` に、受け手と同じ不一致の累計と形式を返します。network の入口以外は `packets=0`、`expected=None`、`received=None` です。device の ch の数が停止前と違って戻った時は、その device を mixer を作り直すまで復帰させず、名前、前と後の ch の数と作り直す必要を `device.reason` と log に示します。
 
 利用者は `mixer.level_reader()` で、読み手ごとの peak、RMS、samples、exceeded_samples、total_exceeded_samples を得ます。native の無音は `-inf` で、samples が 0 なら前の読みから音を記録していません。利用者は mixer を作り直した後、新しい運転の level reader を取り直します。以前の reader は以前の運転の記録を保持し、`close()` で閉じられます。
