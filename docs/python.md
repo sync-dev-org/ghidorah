@@ -96,7 +96,7 @@ with gd.Mixer(recalled) as mixer:
 
 | 型 | 必須の値と主な欄 |
 |---|---|
-| `Port(name, kind=None, *, input=None, output=None)` | 名前と `PortKind.DEVICE` / `NETWORK` / `RECORDER`。device と network は一方または両方、Recorder は output だけを指定します |
+| `Port(name, kind=None, *, input=None, output=None)` | 名前と `PortKind.DEVICE` / `NETWORK` / `RECORDER` / `PLAYER` / `GENERATOR`。device と network は一方または両方、Recorder は output だけ、Player と発生器は input だけを指定します |
 | `NetworkSide(address=None, port=None, channels=None, sample_rate=None, ...)` | address、UDP port、ch 数。sample の形式、buffer、datagram の大きさも指定できます |
 | `DeviceInput(device=None, sample_rate=None, ...)` | Windows の device 名。mode、sample の形式、buffer、clock_group を指定できます |
 | `RecorderOutput(channels=None, directory=None)` | ch 数 (1〜64) と file を置く directory です |
@@ -247,3 +247,27 @@ mixer.start_players([gd.PlayerStart("take", "music.wav", loop=True)])
 `loop` の既定は False で、終わりに達すると音が 0 になり、`PlayerState.ended` と `reason == "end of file"` を返します。複数の `PlayerStart` を一度に渡すと、全ての Player の全 ch が同じ mixer の frame から始まります。ch の数が port と違う file と、受けない sample の形式は、理由を返して拒否します。
 
 `PlayerState` は playing、loop、ended、path、reason、sample_rate、start_frame、position_frames、total_frames、gaps を持ち、mixer を閉じた後も読める値の copy です。位置と全長は file の sample_rate の frame です。`start_frame` と `PlaybackGap.frame` / `frames` は mixer の frame を使い、gap の位置は Player の開始から数えます。file の読み込みが間に合わない位置では音を 0 にして位置を進め、読み込みの失敗はその Player だけを止めます。再生状態と file の path は、保存する構成に含みません。
+
+## 試験の音の発生器
+
+`gd.Port("tone", gd.PortKind.GENERATOR, input=gd.GeneratorInput(...))` で 1 ch の発生器を宣言します。構成の strip で `tone` の ch 0 を受け、send を通して bus へ送ります。設定の範囲と既定値は [mixer の設定例](mixer.md#試験の音を-mixer-の経路に流す) を参照してください。
+
+```python
+port = gd.Port(
+    "tone", gd.PortKind.GENERATOR,
+    input=gd.GeneratorInput(waveform=gd.GeneratorWaveform.SINE, level_dbfs=-24),
+)
+# Route this port in the mixer configuration before opening the mixer.
+mixer.start()
+mixer.update_generator("tone", gd.GeneratorInput(frequency_hz=1000))
+mixer.start_generator("tone", limit_seconds=3.0)
+settings = mixer.generator_settings("tone")
+state = mixer.generator_state("tone")
+mixer.stop_generator("tone")
+```
+
+`update_generator` は渡した欄だけを変えます。無効な値があれば更新全体を `ValueError` で拒否します。構成の差分で欄を reset すると既定に戻ります。`start_generator` の `limit_seconds` には、開始から mixer が進める音の長さの上限を正の有限な秒数で指定します。上限を省くと、明示的な停止、一回の sweep の終了、port の削除、mixer の停止や作り直しのいずれかで音が止まります。port を外した後も、同じ名前で発生器を宣言し直すまでは、`generator_state` で発生器の状態を読めます。音量が下がっている間は `playing` が `True` のままです。
+
+`GeneratorState.elapsed_seconds` は、開始から mixer が進めた音の長さを秒で示します。音の進行が中断すると経過時間も止まり、再開すると残りの長さだけ鳴ります。中断中に `stop_generator` を呼ぶと、再開後に fade が終わるまで `playing` は `True` のままです。停止後は `elapsed_seconds` が終了時の値を保ちます。`reason` は最後の停止理由で、`GeneratorStopReason` の `NONE`、`STOPPED`、`SWEEP_FINISHED`、`TIME_LIMIT`、`CONFIGURATION_CHANGED` を取ります。
+
+`start_generator` は発生中の開始を拒否します。停止後に開始を受けると、発生器は前の音の末尾を出してから新しい音を出します。短い音を続けて開始し、二つ前の音が残っている場合は `ValueError` になります。

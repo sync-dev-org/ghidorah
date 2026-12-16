@@ -12,6 +12,20 @@
 C++ の library は、C ABI の関数を公開する共有 library と、C ABI と C++ の header で配ります。
 `ghidorah` の archive は、Windows では `bin/ghidorah.exe`、DLL `bin/ghidorah-<major>.dll` と import library `lib/ghidorah.lib`、Linux では `lib/libghidorah.so` を持ちます。どちらの OS の archive も、依存する `ghidorah-protocol` の共有 library と header を同じ配置の木に持ちます。DLL の名前の `<major>` は各 library の C ABI の major で、package の version と別に管理します。二つの library の C ABI の major は独立しています。C ABI の互換を保たない変更では、その library の C ABI の major が上がり、DLL の名前も変わります。
 
+## license の文書
+
+archive の `licenses/` と、wheel の install 先の `ghidorah-<version>.dist-info/licenses/` または `ghidorah_protocol-<version>.dist-info/licenses/` に、次の文書が入ります。
+
+| 配布物 | OS | license の文書 |
+|---|---|---|
+| `ghidorah` の archive | Windows | `LICENSE`、`highway.txt`、`yaml-cpp.txt`、`clap.txt`、`ghidorah-io.txt` |
+| `ghidorah` の archive | Linux | `LICENSE`、`highway.txt`、`yaml-cpp.txt`、`clap.txt` |
+| `ghidorah-protocol` の archive | Windows、Linux | `LICENSE`、`highway.txt` |
+| `ghidorah` の wheel | Windows、Linux | `LICENSE`、`highway.txt`、`yaml-cpp.txt`、`clap.txt`、`ghidorah-io.txt`、`nanobind.txt` |
+| `ghidorah-protocol` の wheel | Windows、Linux | `LICENSE`、`highway.txt`、`nanobind.txt` |
+
+Linux の `ghidorah` の wheel にも `ghidorah-io.txt` が入ります。音声 device を開く ghidorah-io の共有 library を同梱するのは Windows 版だけです。
+
 ## Windows の前提
 
 Windows の zip に入る exe と DLL、および `ghidorah` と `ghidorah-protocol` の wheel の native module は、Microsoft の Visual C++ の再頒布 package (x64) を必要とします。配布物は MSVC runtime の DLL を持ちません。最低の version は 14.44 です。これは、build に使う Visual Studio 2022 17.14 の MSVC 14.44 の toolset に合う version です。
@@ -29,6 +43,7 @@ Windows の zip に入る exe と DLL、および `ghidorah` と `ghidorah-proto
 | `include/ghidorah/protocol.h`、`include/ghidorah/protocol.hpp` | C ABI と C++ の header |
 | `lib/cmake/ghidorah-protocol/` | CMake の target の定義 |
 | `licenses/LICENSE` | library の license |
+| `licenses/highway.txt` | Highway の license |
 
 利用者の CMake project は、展開先を `CMAKE_PREFIX_PATH` に指定し、次の target で link できます。`my_app` は利用者の実行物の target 名です。
 

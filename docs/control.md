@@ -57,6 +57,9 @@ application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 
 | POST | `/players/<port>/stop` | 一つの Player を止める |
 | POST | `/players/<port>/pause` | 一つの Player の位置を保って一時停止する |
 | POST | `/players/<port>/seek` | `position_frames` で file の中の位置を変える |
+| GET | `/generators`、`/generators/<port>/state` | 発生器の状態の一覧、または一つの状態を読む |
+| GET / PATCH | `/generators/<port>/settings` | 発生器の設定を読み、指定した欄を変える |
+| POST | `/generators/<port>/start`、`/generators/<port>/stop` | 発生器を開始または停止し、状態を返す |
 | POST | `/players/<port>/upload?filename=...` | 音の file を upload して、流す物の情報を返す |
 | GET | `/player-sources` | 宣言済みの Recorder の録音を新しい順に読む |
 | GET | `/recordings/zip?port=...&name=...` | 一回の録音の全 file を ZIP として download する |
@@ -179,6 +182,7 @@ program は `/ws` に接続します。各接続は native の level reader、st
 | parameters | generation、reset と、REST と同じ一覧の欄です。接続時と作り直し後の reset=true は全体、それ以外は native の revision からの変化です |
 | configuration | generation と、GET /configuration と同じ完全な configuration です |
 | levels | generation と、player / strip / send / bus / output の ch ごとの levels です |
+| generators | generation と、名前、鳴っているか、開始から mixer が進めた音の長さ、最後に止まった理由を持つ generators の配列です |
 | recorders | generation と、名前、録音状態、folder、停止理由、file、欠けを持つ recorders の配列です |
 | players | generation と、名前、再生状態、path、位置、停止理由、読み込みの欠けを持つ players の配列です。upload した file の状態は、元の file 名を source_name に持ちます |
 | statistics | generation と、port と向きごとの状態、増分と累計です |
@@ -227,13 +231,13 @@ device が停止前と違う ch の数で戻ると、`device.unavailable` は `t
 
 ## ブラウザで操作する
 
-画面は Player、strip、bus、出口の順に同じ幅の縦の列を並べ、各まとまりの間に、卓の外周と同じ金属の枠を示します。strip と bus は縦の fader と、その横の ch ごとの縦の meter を持ち、mute は fader の上にあります。strip の入口は上端、send と bus の出口の割り当ては下端です。出口の列は名前と ch ごとの meter を持ち、Recorder の列は録音の操作と状態も示します。出口の列は fader、mute、insert、send を持ちません。
+画面は Player、試験の音の発生器、strip、bus、出口の順に同じ幅の縦の列を並べます。音の入口である Player と発生器を一つのまとまりとし、各まとまりの間に、卓の外周と同じ金属の枠を示します。strip と bus は縦の fader と、その横の ch ごとの縦の meter を持ち、mute は fader の上にあります。strip の入口は上端、send と bus の出口の割り当ては下端です。出口の列は名前と ch ごとの meter を持ち、Recorder の列は録音の操作と状態も示します。出口の列は fader、mute、insert、send を持ちません。
 
 利用者は Add strip / Add bus で空の状態から列を足し、Edit で ch、layout、strip の入口と範囲を変えます。Remove は列とそれを指す send を一度に外します。+ Inserts は列から子の window を開き、名前を省いた insert の追加、編集、並べ替え、削除を受けます。列は CLAP の insert、EQ、dynamics、Delay の key をこの順に示します。EQ と dynamics の key は、各帯域と stage の parameter を子の window に処理順に示します。
 
 各列の + Send は送り先の bus と既定または明示的な ch の組を選びます。send の子の window は値と meter を示し、Edit send から接続と ch の組を編集できます。bus の出口の行は、出口の選択、ch の割り当て、取り外しと、超過数の表示の window を開きます。点灯した send / output の lamp は、接続や割り当てがある事を示します。
 
-External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受け、実際の受信番号と device の ch 数は観測値として示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
+External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受け、実際の受信番号と device の ch 数は観測値として示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
 
 ブラウザは完全な構成を読んで編集した値を PUT します。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示し、利用者が許した時に true で再送します。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
 
@@ -301,3 +305,38 @@ upload の呼び手は、元の file 名を `filename` の query に、file の�
 利用者は各録音の ZIP button で、その録音を download できます。録音中は一覧が Load と ZIP を無効にして理由を示します。利用者は Player の宣言が無い場合も録音を download できます。開いている一覧は、WebSocket で届く Player と Recorder の変化に従って、操作の可否と理由を描き直します。録音の停止時は、一覧は長さなどの情報も読み直します。
 
 利用者は停止中の各 Player の Group start を選び、卓の上端の Start selected players で、選んだ Player を一度に同じ mixer の frame から流し始めます。一時停止からは、Player はそれぞれが保った位置から再開します。列は別の program の操作も追います。file の読み込みが間に合わない時は、Player は音を 0 にして位置を保ち、読み込みの失敗はその Player だけを止めます。
+
+## 試験の音の発生器の操作
+
+`PUT /configuration` または `PATCH /configuration` の ports に、たとえば `{"name":"tone","kind":"generator","input":{"waveform":"pink_noise","level_dbfs":-24}}` を渡します。入力は 1 ch です。strip の入口に発生器を選び、send で bus に送ります。波形、範囲、既定値は [mixer の設定例](mixer.md#試験の音を-mixer-の経路に流す) を参照してください。
+
+`GET /generators/tone/settings` は既定を解決した設定を返します。`PATCH /generators/tone/settings` に `{"level_dbfs":-18}` のように変更する欄だけを渡すと、反映後の設定を返します。無効な値を受けた時は既存の設定を保ち、422 と理由を返します。
+
+`POST /generators/tone/start` の body に `{"limit_seconds":3.5}` を渡すと、開始から mixer が進める音の長さを最大 3.5 秒に制限します。body または `limit_seconds` を省くと上限を指定せずに開始します。`POST /generators/tone/stop` は body を省けます。発生器は短い fade を掛けて停止します。
+
+開始と停止の応答、および `GET /generators/tone/state` は `name`、`playing`、`elapsed_seconds`、`reason` を返します。`elapsed_seconds` は開始から mixer が進めた音の長さを秒で示し、停止後は終了時の値を保ちます。`reason` は最後の停止理由で、`none`、`stopped`、`sweep_finished`、`time_limit`、`configuration_changed` のいずれかです。URL の port 名は percent encode してください。
+
+mixer の音の進行が中断すると経過時間も止まり、再開すると残りの長さだけ鳴ります。中断中に停止を指示すると、再開後に fade が終わるまで `playing` は `true` のままです。発生器は発生中の開始を拒否します。停止後に開始を受けると、発生器は前の音の末尾を出してから新しい音を出します。短い音を続けて開始し、二つ前の音が残っている場合も、発生器は開始を拒否します。
+
+ブラウザの簡易 UI は、発生器ごとに一つの列を、Player の列の右、strip の列の左に常に示します。利用者は External I/O の Add port で種類 `generator` を選んで発生器を足し、Edit strip の Input でその発生器を選びます。
+
+| 列の部分 | 操作と表示 |
+|---|---|
+| 上端の LCD | 発生器の名前と音量。鳴っている間は琥珀色に灯る |
+| Waveform | Sine、Sweep、Pink、White から波形を選ぶ |
+| 波形の設定 | Sine は周波数、Sweep は始めと終わりの周波数 (Start、End)、一回の長さ (Length)、繰り返し (Repeat) |
+| ▶ と ■ | 開始と停止 |
+| Limit | 開始から mixer が進める音の長さの上限 (秒)。空なら上限を付けない |
+| 時間と状態 | 開始から mixer が進めた音の長さ、鳴っている波形、最後に止まった理由 |
+| 縦の fader | 音量。fader の横の目盛りは dBFS |
+
+利用者は knob と fader を縦に drag するか矢印 key で動かし、double-click で native の既定に戻します。値の表示を double-click すると、同じ単位のまま数値を入力でき、Enter で反映、Escape で取り消します。knob と fader の目盛りの外の値も、数値の入力で指定できます。受け付ける範囲は server が判断します。server が拒否した時は、列は元の値に戻り、理由を示します。
+
+鳴っている間、列は設定ごとに、変更がいつ効くかを示します。`Live` の付いた音量と、鳴っている正弦波の周波数は、変えるとすぐ音に移ります。`Next start` の付いた設定は、次の開始から使われます。鳴り始めた後に変えた設定では、`Next start` が琥珀色に灯ります。この時、鳴っている波形は琥珀色、次に使う波形は水色で示します。画面は、鳴っている事を WebSocket の通知で初めて知った時の設定を、鳴っている音の設定とみなして示します。server の状態は鳴っている音の種類を返さないためです。次の時は、鳴っている波形、`Live`、`Next start` の表示が、その音が止まるまで実際と違う場合があります。
+
+- 音が鳴り始めた後に設定が変わり、その後に画面を開いたか、接続し直した時
+- 開始と設定の変更が、一つの通知の間隔 (既定は 100 ms) の間に続けて行われた時。つないだままの画面でも起きます
+
+発生器が一つでも鳴っている間は、卓の上端に `Signal on` と発生器の名前が灯ります。利用者がこれを押すと、画面はその列まで scroll します。列は、別の program が変えた設定、開始、停止にも追従します。発生器の音の大きさは、発生器を受ける strip の meter で確かめます。
+
+WebSocket は設定の変化を `configuration`、状態の変化を `{"type":"generators","generation":"…","generators":[…]}` で送ります。`generators` の各行は状態の応答と同じ形です。最後の発生器の port を外すと、空の配列を送ります。

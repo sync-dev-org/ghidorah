@@ -55,7 +55,7 @@ sends:
 
 `mixer.sample_rate` は mixer の rate です。`ports`、`strips`、`buses`、`sends` は名前を key にする mapping で、省略すると空になります。native は `null` を省略として扱わず、未知の欄とともに拒否します。
 
-port は `kind: device` または `network` と `input` / `output` の一方または両方、`kind: recorder` と `output` だけ、または `kind: player` と `input` だけを持ちます。strip の `input` と bus の `output` は port の名前を指します。同名の port の input と output は、それぞれ別の設定を持ちます。native は、同じ endpoint と向きの exclusive device の二重 open と、同じ address と 0 以外の UDP port への二重 bind を拒否します。複数の `port: 0` は、それぞれ空いている番号を使えます。
+port の `kind` が `device` または `network` の時は、`input` と `output` の一方または両方を指定します。`recorder` は `output` だけ、`player` と `generator` は `input` だけを持ちます。strip の `input` と bus の `output` は port の名前を指します。同名の port の input と output は、それぞれ別の設定を持ちます。native は、同じ endpoint と向きの exclusive device の二重 open と、同じ address と 0 以外の UDP port への二重 bind を拒否します。複数の `port: 0` は、それぞれ空いている番号を使えます。
 
 | 設定する場所 | 欄 |
 |---|---|
@@ -64,6 +64,7 @@ port は `kind: device` または `network` と `input` / `output` の一方ま�
 | network の各側 | `address`、`port`、`channels`、`sample_rate`、`sample_format`、`buffer_ms`、`max_datagram_bytes` |
 | Recorder の output | `channels` (1〜64)、`directory` |
 | Player の input | `channels` (1〜64) |
+| 発生器の input | 波形、音量、周波数、sweep の範囲・長さ・繰り返し |
 | strip | `direct_outs`、`input`、`first_channel`、`channels`、`layout`、`input_gain_db`、`fader_db`、`mute`、`pan`、`delay_ms`、`inserts`、`eq`、`dynamics` |
 | bus | `channels`、`layout`、`fader_db`、`mute`、`delay_ms`、任意の `output` と `output_channels`、`inserts`、`eq`、`dynamics` |
 | send | `from`、`to`、`gain_db`、任意の `channels` |
@@ -156,6 +157,50 @@ C ABI は `ghidorah_player_input_config`、`ghidorah_player_port_config` と `GH
 
 Player の ch ごとの peak と RMS は、既存の level reader から `GHIDORAH_LEVEL_PLAYER` (Python は `LevelKind.PLAYER`) で読みます。計測する位置は、Player の音を mixer へ渡した後、strip の ch の選択と input gain の前です。strip につながない ch も数え、読む側ごとの間隔で値を返します。
 
+## 試験の音を mixer の経路に流す
+
+`kind: generator` は input 専用の 1 ch の port です。strip が発生器の ch 0 を受け、その strip の send を使って bus に送ります。音は mixer の sample rate で作られます。宣言した直後と停止した発生器の出力は 0 です。
+
+```yaml
+mixer: {sample_rate: 48000}
+clock: os
+ports:
+  tone:
+    kind: generator
+    input: {waveform: sweep, level_dbfs: -24, sweep_start_hz: 80, sweep_end_hz: 16000}
+strips:
+  calibration: {input: tone, channels: 1}
+buses:
+  test: {channels: 1}
+sends:
+  route: {from: {strip: calibration}, to: test}
+```
+
+| `input` の欄 | 値 | 既定 |
+|---|---|---|
+| `waveform` | `sine`、`sweep`、`pink_noise`、`white_noise` | `sine` |
+| `level_dbfs` | −96〜0 dBFS。出力 sample の絶対値の上限 | −20 |
+| `frequency_hz` | 正弦波の周波数。10 Hz 以上、mixer の sample rate の半分未満 | 1000 |
+| `sweep_start_hz`、`sweep_end_hz` | sweep の始めと終わりの周波数。正弦波と同じ範囲。互いに違う値を指定 | 20 Hz、20,000 Hz と mixer の sample rate の 0.45 倍の小さい方 |
+| `sweep_seconds` | sweep 一回の長さ。0.05〜60 秒 | 1 |
+| `repeat` | sweep を切れ目なく繰り返す時は `true` | `false` |
+
+sweep の周波数は時間に対して対数で変わります。繰り返す sweep は一周ごとに位相を持ち越します。pink noise は 20 Hz 以上で 1 オクターブあたり、white noise は単位周波数あたりの電力が一定です。
+
+mixer を動かしてから発生器を開始します。開始時に正の有限な秒数を指定すると、発生器は開始から mixer が進めた音の長さに上限を設けます。発生器は、停止の操作または port の削除による 5 ms の fade の終わり、一回の sweep の終わり、時間の上限のうち、最も早い位置で止まります。鳴っている間の音量と正弦波の周波数は 5 ms かけて変わり、ほかの設定は次の開始で使います。構成と YAML は発生器の設定だけを保存します。
+
+mixer が遅れた処理をまとめて行っても、音が止まる frame は変わりません。mixer の音の進行が止まると、上限までの時間も fade も進みません。例えば上限が 3 秒で、1 秒分の音を進めた後に中断すると、再開後に鳴るのは残りの 2 秒分までです。中断中に停止を指示した時は、再開後に音量を下げ終えるまで `playing` は `true` のままです。
+
+発生器は `playing` が `true` の間、次の開始を拒否します。停止後に開始を受けると、発生器はまだ出していない前の音を終わりまで出し、新しい開始位置から次の音を出します。短い音を続けて開始し、二つ前の音が残っている場合も、発生器は開始を拒否します。mixer の停止や作り直しで音が止まると、停止理由は構成の変更になります。
+
+mixer を作り直さずに鳴っている発生器の port を外すと、発生器は別の構成変更の完了を待たずに音量を下げます。外した port の名前で状態を読むと、音が止まるまで `playing` は `true` のままです。port の削除で終了位置が早まった場合は、音が止まった時に停止理由が構成の変更になります。終了位置が変わらない場合は、元の停止理由を保ちます。同じ名前で発生器を宣言し直すと、その名前で読めるのは新しい発生器の状態です。
+
+発生器を受ける strip や send を一緒に外すと、mixer は次に処理する block から経路の音量を下げます。そのため、処理待ちの音の末尾が bus に届かないことがあります。sweep の音を終わりまで使う時は、音を受け取る側の処理が終わるまで strip と send を残してください。
+
+C++ の操作は `generator_settings(port)`、`update_generator(port, GeneratorInput)`、`start_generator(port, limit_seconds)`、`stop_generator(port)`、`generator_state(port)` です。更新は指定した欄をまとめて反映します。C ABI は `ghidorah_mixer_generator_settings`、`ghidorah_mixer_generator_update`、`ghidorah_mixer_generator_start`、`ghidorah_mixer_generator_stop`、`ghidorah_mixer_generator_state` を公開します。C からの宣言は `GHIDORAH_PORT_GENERATOR` と `transport.generator.input` を使い、省いた欄の `has_*` を 0 にします。開始で上限を省く時は、C++ では引数を省き、C では `NULL` を渡します。
+
+発生器の状態を示す `playing` は開始時に `true` になり、mixer の clock が音の終了位置まで進むと `false` になります。`elapsed_seconds` は開始から mixer が進めた音の長さを秒で示し、停止後は終了位置での値を保ちます。`reason` は最後に止まった理由です。C と C++ では、まだ止まっていない時の `GHIDORAH_GENERATOR_NONE` と、操作による停止、sweep の終わり、時間の上限、構成の変更を表す `GHIDORAH_GENERATOR_STOPPED`、`GHIDORAH_GENERATOR_SWEEP_FINISHED`、`GHIDORAH_GENERATOR_TIME_LIMIT`、`GHIDORAH_GENERATOR_CONFIGURATION_CHANGED` を返します。
+
 ## clock と録音 device の group
 
 clock は `os`、または `{port: 名前, side: input}` / `output` で device を指します。省略時は、strip の記載順で最初の録音 device を使い、そのような strip が無ければ OS を使います。network の出す側は mixer の rate と選んだ clock で block を送ります。device を clock に選んだ mixer は、その device の callback が進んだ分を使い、OS の時刻で送信時刻を決めません。
@@ -177,7 +222,7 @@ strips:
   second: {input: capture1, channels: 1, layout: mono}
 ```
 
-mixer は、同じ clock の group の全 device に同じ clock 補正を掛け、運転中の device 間の遅れの差の動きを 1 sample 未満に保ちます。mixer は開始時の遅れを測って揃える処理を行いません。device の停止と復帰、mixer の作り直しでは、その差が変わることがあります。利用者は同じ clock で動く録音 device にだけ同じ group 名を付けます。clock_group は device の input だけが受け、YAML では空の名前を拒否します。group を指定しない device は独立して clock のずれを吸収します。
+mixer は、同じ clock の group の全 device に同じ clock 補正を掛けます。device が渡す音の中にある、device 間の遅れの差の動きは、そのまま残ります。mixer は開始時の遅れを測って揃える処理を行いません。device の停止と復帰、mixer の作り直しでは、その差が変わることがあります。利用者は同じ clock で動く録音 device にだけ同じ group 名を付けます。clock_group は device の input だけが受け、YAML では空の名前を拒否します。group を指定しない device は独立して clock のずれを吸収します。
 
 ## CLAP の insert
 
@@ -209,6 +254,50 @@ C ABI の `ghidorah_insert_config.clap` は `ghidorah_clap_settings` を指し�
 利用者は `ghidorah_mixer_set_parameter_text(mixer, path, text)` で、CLAP の plugin の表示と同じ単位の文字を書けます。plugin の `text_to_value` が文字を数値に変換し、native は `ghidorah_mixer_set_parameter` と同じ検査と反映を行います。変換を持たない parameter、変換できない文字、範囲を外れる変換結果は、値を変えずに `ghidorah_last_error()` で理由を返します。C++ の口は `Mixer::set_parameter_text(path, text)` です。どちらも plugin の main thread で呼びます。
 
 `ghidorah_parameter_snapshot_accepts_text(snapshot, index, &out)` は、同じ snapshot の行の `value_text` を plugin が変換できた時に `out=1`、それ以外では `out=0` を返します。この追加関数は既存の `ghidorah_parameter_info` の配置を変えません。一覧は変換結果を捨て、値を書きません。callback、表示の文字、またはその文字の変換が無い時と、組み込みの parameter、削除された行では 0 です。C++ の `ParameterInfo.accepts_text` は同じ属性を返します。書けるかどうかは `writable` で別に確かめます。属性の変更は既存の parameter の revision に反映されます。
+
+### plugin から入力の ch ごとに録音元を読む
+
+strip と bus の insert に置いた plugin は、ghidorah の CLAP の host の拡張を使って、main 入力の各 ch がどの録音 endpoint のどの ch から来たかを調べられます。たとえば、複数の mic を一つの bus に集めた時に、plugin は同じ録音 endpoint から来た ch を組にできます。
+
+plugin の作者は、Windows または Linux の `ghidorah` の archive から `include/ghidorah/clap-input-sources.h` を取得してください。CLAP の SDK の header とこの C の header だけで拡張を使えます。ghidorah の library への link は不要です。`ghidorah-protocol` の archive にはこの header は入りません。
+
+plugin は `init()` の中かそれ以降に、拡張の id `GHIDORAH_CLAP_EXT_INPUT_SOURCES` (`org.ghidorah.input-sources/1`) を `host->get_extension()` に渡します。拡張を持たない host は `NULL` を返します。
+
+plugin は、その instance の音の thread で `process()` を実行している間だけ、拡張の `get()` を呼べます。入力 port と ch は、その block の `audio_inputs` の添字と、port 内の ch 番号で指定します。どちらも 0 から数え、main 入力の添字は 0 です。`get()` はメモリの確保も待ち合わせも行わず、main thread の callback を必要としません。
+
+次の C の例では、plugin が `process()` の中で `same_capture_endpoint(host)` を呼びます。main 入力の ch 0 と ch 1 が同じ録音 endpoint から来たと確認できる時だけ、関数は `true` を返します。
+
+```c
+#include <stddef.h>
+#include <ghidorah/clap-input-sources.h>
+
+static bool same_capture_endpoint(const clap_host_t *host) {
+    const ghidorah_clap_host_input_sources_t *sources =
+        host->get_extension(host, GHIDORAH_CLAP_EXT_INPUT_SOURCES);
+    ghidorah_clap_input_source_t a, b;
+    return sources != NULL &&
+           sources->get(host, 0, 0, &a) &&
+           sources->get(host, 0, 1, &b) &&
+           a.endpoint_id == b.endpoint_id;
+}
+```
+
+その block の録音元が一つの録音 endpoint の一つの ch に定まる時、`get()` は `true` を返し、結果を `ghidorah_clap_input_source_t` に書きます。
+
+| 欄 | 比べ方 |
+|---|---|
+| `endpoint_id` | 同じ録音 endpoint なら、別々の port から開いても同じ値です。異なる録音 endpoint では値が異なります。値の大小や並びに意味はありません。 |
+| `endpoint_channel` | 録音 endpoint の中の 0 から数えた ch 番号です。録音元の ch が変わったかを調べる時は、`endpoint_id` と `endpoint_channel` の組を前の block の組と比べます。 |
+
+複数の録音 ch が混ざるなど、録音元が一つに定まらない時、`get()` は「分からない」ことを `false` で示します。Player、network の入口、試験の音の発生器から来た ch と、key 入力でも `false` を返します。`false` の時は書き込み先の値が変わりません。残った値を使ったり、録音元が分からない二つの ch を同じ録音 endpoint の組に入れたりしないでください。
+
+名前で指定した録音 device が停止し、host が同じ名前の別の録音 endpoint を開き直した場合、buffer に残った元の録音だけを使う block は元の識別を保ちます。新しい録音を初めて使う block からは、録音が無音でも、その port の ch の録音元は分からなくなります。mixer を作り直すか、構成の変更でその port を開き直すまで、この扱いが続きます。
+
+構成の変更や YAML の読み込みで録音元が変わると、plugin は新しい音の最初の block から新しい値を読みます。それより前の block では前の値を読みます。`ahead_blocks` で先行して処理する場合も、値は処理中の block に対応します。host は拒否した構成を値に反映しません。
+
+識別は host を実行しているプロセス内だけで有効です。同じプロセス内では、mixer を作り直しても、同じ録音 endpoint が停止して復帰しても、その endpoint の識別は変わりません。別のプロセスで使うために識別を保存しないでください。
+
+host は、先に通る insert の main 入力の識別を、plugin が報告した遅延の分だけずらして同じ番号の main 出力の ch に引き継ぎます。識別が表すのは host の配線です。先の plugin が ch を混ぜる、並べ替える、音を生成するなどの処理をすると、識別と実際の音の中身が合わないことがあります。利用者は、録音元を読む plugin に必要な ch の対応を保てる順に insert を並べてください。
 
 ## C ABI の構成と初期化
 
@@ -378,7 +467,7 @@ int main() {
 }
 ```
 
-`MixerConfig` は sample_rate、clock、ports、strips、buses、sends を持ちます。port の transport は DevicePort、NetworkPort、RecorderPort、PlayerPort です。device と network は任意の input / output、RecorderPort は任意の output (RecorderOutput)、PlayerPort は任意の input (PlayerInput) を持ちます。RecorderOutput は channels と directory、PlayerInput は channels を持ちます。NetworkSide は address、port、stream、has_sample_rate を持ちます。既定の NetworkSide は rate を継承し、StreamConfig を渡した constructor は明示した rate を使います。DeviceInput / DeviceOutput は device、任意の sample_rate、sample_format、buffer_ms、mode を持ち、DeviceInput だけが clock_group を持ちます。
+`MixerConfig` は sample_rate、clock、ports、strips、buses、sends を持ちます。port の transport は DevicePort、NetworkPort、RecorderPort、PlayerPort、GeneratorPort です。device と network は任意の input / output、RecorderPort は output (RecorderOutput)、PlayerPort と GeneratorPort は input (PlayerInput、GeneratorInput) を持ちます。RecorderOutput は channels と directory、PlayerInput は channels を持ちます。NetworkSide は address、port、stream、has_sample_rate を持ちます。既定の NetworkSide は rate を継承し、StreamConfig を渡した constructor は明示した rate を使います。DeviceInput / DeviceOutput は device、任意の sample_rate、sample_format、buffer_ms、mode を持ち、DeviceInput だけが clock_group を持ちます。
 
 `MixerConfig::from_yaml` / `from_file` と `config.to_yaml()` は資源を開かずに構成を検査します。`Mixer::from_yaml` / `from_file` と `Mixer(config)` は mixer を作り、port を開きます。`mixer.configuration()` と `mixer.to_yaml()` は受理済みの完全な構成を返します。
 

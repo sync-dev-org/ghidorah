@@ -2,7 +2,7 @@
 
 ghidorah は、Windows の音声 device と network の音の流れをつなぐための音声 tool です。
 
-## mixer と公開する口
+## mixer と公開 API
 
 利用者は Windows と Linux の C ABI、C++ の header、Python から、独自の UDP protocol で音を送受信し、strip、bus、send、insert を持つ mixer を使えます。Windows の mixer は録音と再生の音声 device も使います。Linux の音声 device は対象に含めません。
 
@@ -19,22 +19,16 @@ Windows の exe は、YAML の mixer を動かし、port の向きごとに前�
 
 ghidorah の C++ の library、exe、Python の wheel と、遠隔の制御の application は、[MIT License](https://github.com/sync-dev-org/ghidorah/blob/main/LICENSE) で配ります。
 
-配布物には、次の第三者の物が入ります。
+ghidorah は、配布物に含める第三者の library と SDK を次の license の下で使います。
 
-- yaml-cpp (MIT License): mixer の C++ の library、exe、Python の wheel
-- CLAP SDK (MIT License): mixer の C++ の library、exe、Python の wheel
-- ghidorah-io (MIT License): Windows の C++ の library と exe、Python の wheel。音声 device を開く共有 library で、`ghidorah-io-<abi>.dll` として入ります
-- nanobind (BSD-3-Clause): Python の wheel
+| library または SDK | license | 含める配布物 | license の文書 |
+|---|---|---|---|
+| Highway | BSD-3-Clause | `ghidorah` と `ghidorah-protocol` の Windows と Linux の archive と wheel | `highway.txt` |
+| yaml-cpp | MIT License | `ghidorah` の archive と wheel | `yaml-cpp.txt` |
+| CLAP SDK | MIT License | `ghidorah` の archive と wheel | `clap.txt` |
+| ghidorah-io | MIT License | Windows の `ghidorah` の archive と wheel に `ghidorah-io-<abi>.dll` として入ります | `ghidorah-io.txt` |
+| nanobind | BSD-3-Clause | `ghidorah` と `ghidorah-protocol` の wheel | `nanobind.txt` |
 
-wheel に同梱する license の文書は、install 先の `ghidorah-<version>.dist-info/licenses/` と `ghidorah_protocol-<version>.dist-info/licenses/` にあります。Windows と Linux の archive では `licenses/` にあります。
-protocol の wheel は `LICENSE` と `nanobind.txt` だけを持ちます。遠隔の制御の application の MIT License の文書は、`ghidorah_control-<version>.dist-info/licenses/LICENSE` にあります。
-
-| 文書 | 対象 |
-|---|---|
-| `LICENSE` | ghidorah |
-| `yaml-cpp.txt` | yaml-cpp |
-| `clap.txt` | CLAP SDK |
-| `ghidorah-io.txt` | ghidorah-io |
-| `nanobind.txt` | nanobind |
+`ghidorah` と `ghidorah-protocol` の各配布物には、ghidorah の `LICENSE` と第三者の license の文書が入ります。各配布物の文書と置き場所は [install の一覧](install.md#license-の文書) で確認できます。遠隔の制御の application の MIT License の文書は、`ghidorah_control-<version>.dist-info/licenses/LICENSE` にあります。
 
 再配布する際も、該当する著作権表示と license の文書を含めてください。
