@@ -254,6 +254,19 @@ strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の�
 
 ブラウザの各列は dynamics の後に Delay の button を持ち、子の window で時間を変えます。利用者は knob を操作するか、ms の表示を double click して同じ ms の値を入力します。表示は小数点以下 3 桁に丸め、読み書きする値の精度は保ちます。
 
+### ghidorah-aec の専用の画面
+
+遠隔の制御の application は、エコー除去の CLAP の plugin ghidorah-aec (plugin id `dev.sync.ghidorah-aec`、v0.2.0 以降) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、新しい REST の口や設定を持ちません。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
+
+専用の画面の上側の表示は、次の二つを示します。
+
+- Speaker は、plugin の Reference level (`0x10000`) を −120〜0 dBFS の目盛りに示します。Reference level は、key の入力に届いた speaker の音の RMS です。目盛りの上の線は、expander が働き始める大きさ (Threshold − Reference offset、既定では −42 dBFS) を示します。Ratio が 1 より大きい間、画面はその線より大きい範囲に斜線を引きます。
+- Mics は、plugin の `0x20000 + j` と `0x30000 + j` の parameter にある mic の番号 j ごとに一つの枠を示します。画面は、枠の数を ch の数で決め打ちせず、plugin の一覧から決めます。各枠の lamp は、plugin が speaker から mic までの遅れを確かめた後に点きます。消えた lamp は、echo が残っている事を意味しません。各枠の琥珀色の bar は、expander が音を下げている量を、0 dB から下へ伸びる 0〜48 dB の目盛りで示し、bar の下に数値を示します。見出しは、遅れを確かめた mic の数を示します。
+
+専用の画面は、入力と出力の大きさの差を示しません。その差は話者の声と部屋の雑音を含み、利用者が echo の減った量と読み違えるためです。
+
+専用の画面は、設定を Input (Input gain) と Expander の二つのまとまりに分けます。Expander のまとまりは Ratio を先頭に置き、Trigger (Threshold、Reference offset、Reference hold) と Response (Knee、Attack、Release、Hold) を続けます。Ratio が既定の 1 の時、expander は音を変えません。この時、画面は expander の lamp を消し、Trigger と Response の設定を暗く示し、開始の線を点線にし、Ratio を 1 より大きくすると残りの expander の設定が効く事を文で示します。利用者は、暗く示した設定も操作できます。9 個の設定は汎用の画面と同じ部品を使います。つまみは一覧で得た parameter の path に値を書き、利用者が plugin の表示の文字を double click すると、その場で文字を入力できます。設定の欄は、汎用の画面と同じく plugin の表示の文字を示します。画面が自分で示す数値 (Speaker の大きさ、expander が働き始める大きさ、mic ごとの下げている量) は、小数点以下 3 桁に丸めます。利用者が子の window を狭めると、mic の枠と設定のまとまりは折り返して並びます。
+
 ## Recorder の操作
 
 [Recorder と direct out の設定](mixer.md#mixer-の音を-file-に録る) は、REST の完全な JSON、PATCH と YAML に同じ意味で表れます。Recorder の port は `{"name":"ISO","kind":"recorder","output":{"channels":4,"directory":"recordings"}}`、strip は `"direct_outs":{"input":{"output":"ISO","output_channels":[0]}}` の形です。`pre_fader` と `post_mute` も同じ strip に同時に置けます。
