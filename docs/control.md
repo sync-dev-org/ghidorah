@@ -60,6 +60,9 @@ application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 
 | GET | `/generators`、`/generators/<port>/state` | 発生器の状態の一覧、または一つの状態を読む |
 | GET / PATCH | `/generators/<port>/settings` | 発生器の設定を読み、指定した欄を変える |
 | POST | `/generators/<port>/start`、`/generators/<port>/stop` | 発生器を開始または停止し、状態を返す |
+| GET | `/calibration` | 進行中または最後の位置の測定と、位置ごとの伝わり方の有無を読む |
+| POST | `/calibration` | 設定した位置の測定を始める（例 `{"position":"tv"}`） |
+| POST | `/calibration/<id>/stop` | 指定した測定の中止を求める |
 | POST | `/players/<port>/upload?filename=...` | 音の file を upload して、流す物の情報を返す |
 | GET | `/player-sources` | 宣言済みの Recorder の録音を新しい順に読む |
 | GET | `/recordings/zip?port=...&name=...` | 一回の録音の全 file を ZIP として download する |
@@ -117,6 +120,8 @@ print(result["result"], accepted["fader_db"])
 
 JSON の PUT は allow_rebuild=false が既定です。native が作り直しを要すると判断した時は、server は HTTP 409 と `{"detail": "理由", "rebuild_required": true}` を返し、何も反映しません。利用者が音を止める事を許した時だけ、program は同じ body を allow_rebuild=true で送り直します。無効な設定と資源を開けない失敗は 422 と detail を返します。server はこの区別を native の専用の例外の型で判断し、診断文を照合しません。
 
+[位置の測定](#位置の測定)と競合した変更には、server が `calibration_id` を含む 409 を返します。program は応答の `detail` に従って、音が戻ってから変更を送り直します。
+
 server は構成を native に渡し、既定、正規化、検査と作り直しの判断を native に集めます。native は変更全体を反映するか拒否し、失敗した時は元の mixer を保ちます。port、sample rate、clock の変更も同じ判断に従い、資源を開けない失敗は作り直しへの自動的な切り替えを行いません。PATCH /configuration も同じ native の判断を使います。
 
 ### 構成の差分を一括で渡す
@@ -156,7 +161,7 @@ curl -X PUT http://127.0.0.1:8000/configuration.yaml \
 
 GET /parameters は ports、entities、parameters、revision を返します。ports は name、kind、has_input、has_output を持ちます。entity は kind、name、path、親、接続、処理順を持ち、strip と bus は layout と構成の channels も返します。strip は input / first_channel、bus は output / output_channels を示します。出口のない bus は空の名前と空 list を返します。
 
-parameter は entity_kind、entity_name、name、path、type、minimum / maximum、minimum_inclusive / maximum_inclusive、value、order、removed、revision を持ちます。null の bound はその側の制限が無い事を示します。bool の値は JSON の true / false、real は有限の数です。server は型と範囲の違う値を 422、知らない path を 404 で拒否し、設定と revision を保ちます。
+parameter は entity_kind、entity_name、name、path、type、minimum / maximum、minimum_inclusive / maximum_inclusive、value、order、removed、revision を持ちます。null の bound はその側の制限が無い事を示します。bool の値は JSON の true / false、real は有限の数です。server は型や範囲が違う値に 422 を返し、一覧に該当する path がないと確認した時は 404 を返します。拒否した操作は設定と revision を変えません。[測定中と後始末中の操作](#測定中と後始末中の操作)には、一覧を読む前に拒否する書き込みがあります。
 
 application は、native の path の先頭に `/` を付けて URL にします。path は、名前の中の `/`、`%`、日本語を含めて percent encode 済みです。program は一覧の path をそのまま使い、もう一度 encode しません。上の設定は次の path を返します。
 
@@ -310,7 +315,7 @@ upload の呼び手は、元の file 名を `filename` の query に、file の�
 
 `PUT /configuration` または `PATCH /configuration` の ports に、たとえば `{"name":"tone","kind":"generator","input":{"waveform":"pink_noise","level_dbfs":-24}}` を渡します。入力は 1 ch です。strip の入口に発生器を選び、send で bus に送ります。波形、範囲、既定値は [mixer の設定例](mixer.md#試験の音を-mixer-の経路に流す) を参照してください。
 
-`GET /generators/tone/settings` は既定を解決した設定を返します。`PATCH /generators/tone/settings` に `{"level_dbfs":-18}` のように変更する欄だけを渡すと、反映後の設定を返します。無効な値を受けた時は既存の設定を保ち、422 と理由を返します。
+`GET /generators/tone/settings` は既定を解決した設定を返します。`PATCH /generators/tone/settings` に `{"level_dbfs":-18}` のように変更する欄だけを渡すと、反映後の設定を返します。無効な値には 422、[位置の測定](#位置の測定)との競合には 409 を返し、どちらの場合も既存の設定を保ちます。
 
 `POST /generators/tone/start` の body に `{"limit_seconds":3.5}` を渡すと、開始から mixer が進める音の長さを最大 3.5 秒に制限します。body または `limit_seconds` を省くと上限を指定せずに開始します。`POST /generators/tone/stop` は body を省けます。発生器は短い fade を掛けて停止します。
 
@@ -340,3 +345,85 @@ mixer の音の進行が中断すると経過時間も止まり、再開する�
 発生器が一つでも鳴っている間は、卓の上端に `Signal on` と発生器の名前が灯ります。利用者がこれを押すと、画面はその列まで scroll します。列は、別の program が変えた設定、開始、停止にも追従します。発生器の音の大きさは、発生器を受ける strip の meter で確かめます。
 
 WebSocket は設定の変化を `configuration`、状態の変化を `{"type":"generators","generation":"…","generators":[…]}` で送ります。`generators` の各行は状態の応答と同じ形です。最後の発生器の port を外すと、空の配列を送ります。
+
+## 位置の測定
+
+`python -m ghidorah_control mixer.yaml --calibration calibration.yaml` で、mixer の YAML とは別に測定用の YAML を渡します。Python から組み込む場合は `create_app("mixer.yaml", calibration="calibration.yaml")` と指定します。
+
+利用者は mic array に対して相対位置が固定されたスピーカーを使い、位置ごとに名前を付けます。下の `tv` は展示で使う位置の名前の一例です。
+
+```yaml
+plugin: {node_kind: bus, node: mics, insert: beamforming}
+hold_bus: program
+positions:
+  tv: {number: 1, generator: tone, output_bus: tv_speakers}
+settle_seconds: 1.0
+start_timeout_seconds: 2.0
+result_timeout_seconds: 20.0
+cleanup_timeout_seconds: 3.0
+generator_limit_seconds: 30.0
+```
+
+`node_kind` は `strip` または `bus` です。位置の `number` は plugin の 1 から始まる番号です。時間は全て必須で、有限の正の秒数を指定します。application は未知の欄を拒否します。試験の音の種類と音量は mixer の YAML で発生器に設定します。
+
+利用者は、出口 port と ch を割り当てた最後の bus を `output_bus` に指定し、測定中に外す音を `hold_bus` に集めます。発生器を受ける strip と `hold_bus` は同じ bus へ直接 send します。合流する bus は `output_bus` 自身でも、`output_bus` へ直接 send する一つ手前の bus でも構いません。例えば、mono の `tv` で音を合流させ、`tv` の ch 0 を `tv_speakers` の左右へ送ります。合流する bus から出口までには、ほかの音を別の send で加えないでください。発生器の strip から出口までと、`hold_bus` の mute より後の経路には、delay、遅延補償、insert、有効な EQ を置きません。
+
+試験の音は `hold_bus` に戻さないでください。application は send と insert の key（sidechain の入力）を調べます。発生器の strip から直接、または別の strip や bus を通って `hold_bus` へ音が戻る配線では、発音前に `not_started / audio_path_failed` を返します。mic 側の AEC は、スピーカーへ送る音を key に使えます。その音が AEC から `hold_bus` に戻らないようにします。
+
+利用者は、先に行った変更が音に反映され、周囲が静かな時に測定を求めます。application は `hold_bus` を mute し、fade が終わった後の `output_bus` の全 ch が無音になるまで待ちます。発生器を始め、出口の対象 ch に音が出たことを確認してから整定を待ち、plugin の測定を始めます。発生器を開始した後に期限まで出口の音を確認できない時は、plugin の測定を始めず `failed / audio_path_failed` を返します。
+
+### 測定中と後始末中の操作
+
+利用者はいつでも strip と bus の mute を個別に操作でき、発生器の停止と測定の中止もできます。合流する bus または `output_bus` が mute の時は測定を始めず、途中で mute になった時は測定をやめます。理由は `output_muted` です。application はその bus の mute を利用者が最後に指定した値に保ちます。発生器の strip、`hold_bus`、mic の入力経路の mute を変えた時も測定をやめます。同じ mute の値を再送した時は測定を続けます。
+
+| 時点 | 構成全体（`PUT /configuration`、`PUT /configuration.yaml`） | 差分、send の一括変更、mute 以外の個別の parameter |
+|---|---|---|
+| 測定中（`running`） | 409 | 409 |
+| 結果が決まり、試験の音の停止をまだ確認できない間 | `cleanup_timeout_seconds` が経つまで 409。その後は復旧のために受け付ける | 409 |
+| 試験の音が止まり、`hold_bus` の mute の復元だけが残っている間 | 受け付ける | 409 |
+| 音を戻した後（試行の終了や入力の診断を待つ間も含む） | 受け付ける | 下記の plugin の開始と中止を除き受け付ける |
+
+右の列には `PATCH /configuration`（mute だけの差分も含む）、`PUT /sends`、個別の parameter への値と表示の文字による書き込みが含まれます。測定経路の外の操作にも、同じ値の再送にも、同じ決まりが適用されます。
+
+測定中と、試行の終了か入力の診断を待つ間、application は測定に使う insert の開始（種類 19）と中止（種類 7）の path への書き込みを、parameter の一覧を読む前に拒否します。plugin に指定の位置がない時も、別の insert のために一覧を読めない時も、これらの書き込みには 409 を返します。ほかの path については、application が一覧に該当する parameter がないと確認した時に 404 を返します。
+
+測定と競合した変更には、application が 409 を返します。応答の `calibration_id` は測定の ID です。`detail` はその ID と再送の手順を示します。拒否した変更は測定、mute、設定に影響しません。測定を中止するには `POST /calibration/<id>/stop` を送ります。通常の変更は `GET /calibration` で `measurement.cleanup` が true になったことを確かめ、最新の設定を読んでから送り直します。表のとおり、音が戻れば試行や診断の終了を待たずに操作できる項目もあります。
+
+clock が止まった時や plugin が応答しない時は、最新の構成を読み、clock を替えたり plugin を外したりした構成全体を送って復旧できます。試験の音が止まらない時は、結果が決まってから `cleanup_timeout_seconds` 秒が経つまで待ちます。JSON で作り直しが必要な時の 409 には `rebuild_required: true` が入り、`calibration_id` は入りません。作り直しを許す時だけ `allow_rebuild=true` で再送します。
+
+422 を受けた program は送った内容を直します。本文の変換で分かる誤りはいつでも 422 です。構成全体の JSON と YAML は変換時に send の輪も調べます。差分と send の一括変更は反映時に輪を調べるため、`calibration_id` を含む 409 の後に送り直すと、輪のために 422 になることがあります。
+
+測定用の `hold_bus` は必須です。一時的に mute している間も、構成の JSON と YAML は利用者が最後に指定した mute の値を返します。parameter の読み取りは実際の mute を返します。application は構成全体を受け付けると、その構成の値を復元に使います。利用者が構成全体から `hold_bus` を外した時は、その bus への復元をやめます。
+
+測定中と、測定に使った発生器の停止を待つ間、application はその発生器の開始と設定の変更を拒否します。発生器を止めると進行中の測定を中止します。
+
+### 試験の音の停止を確認する位置と範囲
+
+- 試験の音が止まったことは、最後の bus で出口に割り当てた ch の音で確かめます。処理中の音の末尾、出口の buffer、再生 device の遅延の分だけ、聞こえる音は遅れることがあります。
+- 期限までに停止を確認できず、復旧のために構成全体を送った時は、残った試験の音が新しい配線から出ることがあります。application は停止を確認するまで `cleanup` を false に保ちます。
+- 構成や parameter の変更が音に反映される前に測定を始めると、設定が既に 0 ms でも、変更前の delay に入った音が後から出ることがあります。
+- 測定が終わった後に初めて EQ を有効にした時の過渡音と、plugin が自身の GUI や自身の判断で値を変えた時の音は、停止の確認の対象外です。
+
+### 測定の結果
+
+開始、状態の読み取り、中止の応答は同じ形です。
+
+| 欄 | 内容 |
+|---|---|
+| `measurement.state` | `idle`、`running`、`succeeded`、`failed`、`not_started` |
+| `measurement.id`、`position`、`started_at` | 測定ごとに異なる ID、位置の名前、測定を始めた UTC 時刻 |
+| `measurement.reason`、`detail` | 失敗の理由と説明。理由は `output_muted`、`not_measured`、`timeout`、`stopped`、`audio_path_failed`、`plugin_failed` |
+| `measurement.attempt` | plugin の試行番号。plugin の debug の記録にも同じ番号が入ります |
+| `measurement.unmeasured_channels` | 今回の試行で問題のあった mic の `{channel, problem}` の一覧。ch は 1 から始まり、問題は `insufficient_audio`（音が足りない）、`excluded`（測定から外れていた）、`non_finite`（有限でない値）のいずれかです |
+| `measurement.cleanup` | 音の復元と、plugin の試行と入力の診断の追跡が終わった時に true |
+| `positions.<名前>.usable_transfer` | 使える伝わり方があれば true、無ければ false、読み取れなければ null。今回失敗しても前の伝わり方が残っていれば true です |
+
+`usable_transfer` が null の時は、program が現在値を読み直します。読み取りの失敗は前の測定の `detail` を変えません。測定の期限を過ぎてから同じ番号の試行の失敗が分かった時も、application は `state` と `reason` を保ち、入力に問題があった ch を返します。診断が揃わない時は結果の期限まで、後始末中に初めて失敗が分かった時はその時点から最長 `cleanup_timeout_seconds` 秒だけ読み直します。application は確認済みの ch を保ち、診断を待たずに音を戻します。
+
+測定設定が無い場合、`GET /calibration` は `idle` と空の `positions` を返します。測定設定が無い時と、指定した位置が登録されていない時は、開始の求めに 422 を返します。測定中と後始末中は次の開始を 409 で拒否します。中止で未知の ID を指定すると 404 を返します。clock が止まっている間も REST は応答し、音が再び進んだ時に application が後始末を続けます。
+
+application は試験の音の停止を確認したら、試行の追跡を待たずに `hold_bus` を戻します。開始の期限を過ぎてから届く試行番号も追い、今回の試行が終わると追跡を終えます。開始の parameter が 0 に戻った後の新しい読み取りでも新しい番号が無い場合、plugin が外された場合、mixer が作り直された場合も追跡を終えます。開始の parameter が 0 に戻っていて host が plugin の故障を示す場合は、中止を確認できなかったことを `detail` に書いて追跡を終えます。
+
+同名の insert を差し替えると、同じ位置でも plugin が別の試行番号を返すことがあります。後始末中に、取得済みの番号と異なる番号を読んだ時、application は理由を `detail` に書いて追跡を終えます。読み取った一覧にその位置の番号の parameter が無い時も、番号を取得する前か後かにかかわらず同様に扱います。読み取り自体に失敗した時は読み直します。
+
+このように追跡を終えても、元の試行の終了を確認できたとは限りません。application は元の `attempt`（番号の取得前は `null`）と確認済みの `unmeasured_channels` を保ち、差し替え先には中止を書きません。
