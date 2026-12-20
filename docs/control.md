@@ -68,7 +68,7 @@ application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 
 | GET | `/recordings/zip?port=...&name=...` | 一回の録音の全 file を ZIP として download する |
 | GET | `/configuration.yaml` | 受理済みの構成を YAML として download する |
 | PUT | `/configuration.yaml` | UTF-8 の YAML を反映する |
-| GET | `/statistics` | port と向きごとの状態と統計の累計を読む |
+| GET | `/statistics` | port と向きごとの状態、および port と CLAP insert ごとの統計の累計を読む |
 
 ### 完全な構成を読み書きする
 
@@ -87,6 +87,8 @@ CLAP の insert の `ahead_blocks` は 0〜250 の整数で、既定は 0 です
 GET /configuration は、mixer、clock と、ports、strips、buses、sends の行の配列を返します。各行は文字列の name を持ち、YAML の名前を key にする mapping と同じ設定を表します。JSON は名前を値として配列に持つので、数字だけの名前でも strip の順を保ちます。document は全ての設定値と strip / bus の eq、dynamics と delay_ms、insert の parameter、確定した名前、順、宣言した port、選んだ clock、既定の ch の対応を含みます。利用者は GET の body 全体をそのまま PUT に渡せます。 native は同じ名前の行、欠けた名前、未知の欄を理由付きで拒否します。文字列でない name は、collection と行の index を示して型の変換で拒否し、数値を文字列へ読み替えません。[mixer の説明](mixer.md) は、その欄と既定を説明します。
 
 構成は、観測した receive_port、device の実際の channels、統計、generation を含みません。port の input と output は独立した設定を持ち、strip と bus は layout に mono / stereo / multi-mono を持ちます。send は from で strip または bus、to で送り先の bus を指します。send の channels の省略は native の既定の対応、空 list は接続なしです。出口を持たない bus は output と output_channels を省略します。
+
+録音 device の `input` は、見込む ch の数を JSON の整数 `expected_channels` (1〜64) で任意に受けます。例えば `{"name":"mic","kind":"device","input":{"device":"USB microphone","expected_channels":6}}` と宣言します。初めて mixer を作る時に録音 device を開けない場合は、指定した ch を無音にして起動します。GET と YAML の書き出しは指定した数を返し、停止理由は `/statistics` が返します。ブラウザの port 編集では Input expected channels に指定します。
 
 次の program は、上の YAML で動いている server から完全な構成を読み、fader の値を変えて PUT します。利用者は base_url を接続先に合わせます。
 
@@ -190,7 +192,7 @@ program は `/ws` に接続します。各接続は native の level reader、st
 | generators | generation と、名前、鳴っているか、開始から mixer が進めた音の長さ、最後に止まった理由を持つ generators の配列です |
 | recorders | generation と、名前、録音状態、folder、停止理由、file、欠けを持つ recorders の配列です |
 | players | generation と、名前、再生状態、path、位置、停止理由、読み込みの欠けを持つ players の配列です。upload した file の状態は、元の file 名を source_name に持ちます |
-| statistics | generation と、port と向きごとの状態、増分と累計です |
+| statistics | generation、port と向きごとの状態、および port と CLAP insert ごとの増分と累計です |
 
 受け手は parameters の removed=true の行を一覧から外します。同じ値の複数の変更は最新値にまとまる場合があります。作り直し後は generation が変わり、接続は全体の一覧と新しい運転の level を受けます。同じ構成の書き戻しは generation と reader を保ちます。
 
@@ -238,6 +240,8 @@ WebSocket の statistics は同じ階層に、その接続の native reader の 
 
 REST と WebSocket は各 port の向きの統計に `format_mismatch` を返します。`packets` は宣言と違う形式の datagram の累計、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format` (`pcm16`、`pcm24`、`float32`)、`block_frames` を持ちます。不一致を受けるまでは `received` は `null`、network の入口以外では両形式が `null` です。正しい形式の音が来ても履歴は残り、受け手を作り直すと累計は 0 になります。ブラウザの統計の子の window は累計と両方の形式を並べて示します。
 
+REST と WebSocket の `inserts` は、`/buses/main/inserts/effect` のような insert の path をキーにします。`total_queue_full_blocks` は先行の queue に出せなかった block の累計、`total_deadline_missed_blocks` は出した block の結果が期限に間に合わなかった回数の累計です。REST の利用側は同じ insert が動き続けている間、二回の累計の差で増分を求められます。insert を作り直すと累計は 0 から始まります。WebSocket は接続ごとの増分を `queue_full_blocks` と `deadline_missed_blocks` に出します。
+
 device が停止前と違う ch の数で戻ると、`device.unavailable` は `true` のままで、`device.reason` が前と後の ch の数と mixer を作り直す必要を示します。ch の数が元に戻っても、mixer を作り直すまで復帰しません。
 
 ## ブラウザで操作する
@@ -248,7 +252,7 @@ device が停止前と違う ch の数で戻ると、`device.unavailable` は `t
 
 各列の + Send は送り先の bus と既定または明示的な ch の組を選びます。send の子の window は値と meter を示し、Edit send から接続と ch の組を編集できます。bus の出口の行は、出口の選択、ch の割り当て、取り外しと、超過数の表示の window を開きます。点灯した send / output の lamp は、接続や割り当てがある事を示します。
 
-External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受け、実際の受信番号と device の ch 数は観測値として示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
+External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受けます。Edit port は実際の受信番号を示し、device の ch 数を Observed channels と表示します。停止中の録音 device の ch 数は Port channels と表示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
 
 ブラウザは完全な構成を読んで編集した値を PUT します。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示し、利用者が許した時に true で再送します。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
 
@@ -384,6 +388,16 @@ mixer の音の進行が中断すると経過時間も止まり、再開する�
 発生器が一つでも鳴っている間は、卓の上端に `Signal on` と発生器の名前が灯ります。利用者がこれを押すと、画面はその列まで scroll します。列は、別の program が変えた設定、開始、停止にも追従します。発生器の音の大きさは、発生器を受ける strip の meter で確かめます。
 
 WebSocket は設定の変化を `configuration`、状態の変化を `{"type":"generators","generation":"…","generators":[…]}` で送ります。`generators` の各行は状態の応答と同じ形です。最後の発生器の port を外すと、空の配列を送ります。
+
+## program の port
+
+遠隔の制御の application は、program の port を含む構成を REST とブラウザで読み書きします。program の port の音声 sample は、mixer を動かす program が library の読み書きの関数で受け渡します。REST と WebSocket は、program の port の構成、一覧、状態と統計を扱います。
+
+`GET /configuration` が返す `ports` の各項目は、名前と `kind: program`、宣言した `input` と `output` を持ちます。例えば 2 ch の入出力なら `{"name":"app","kind":"program","input":{"channels":2,"sample_rate":16000,"buffer_ms":40},"output":{"channels":2,"buffer_ms":40}}` です。各方向は ch 数と buffer の長さ (ms) を持ち、sample rate は入力の欄です。完全な構成は `PUT /configuration`、差分は `PATCH /configuration` で渡します。`GET /configuration.yaml` と `PUT /configuration.yaml` は同じ宣言を YAML で読み書きします。
+
+ブラウザでは External I/O から Add port で種類 `program` を選び、使う方向の欄を設定します。宣言済みの port は Edit port で変更できます。strip の入口と bus の出口には、対応する方向を持つ program の port を名前で選びます。構成の保存と読み込みには Download YAML と Load YAML を使います。
+
+`GET /parameters` の port の一覧で名前、種類、向きを確認できます。`GET /statistics` と WebSocket の `statistics` は、port ごとに入力の `total_missing_frames` と出力の `total_dropped_frames` を示します。ブラウザでは入口と出口の統計の window で Missing frames total と Dropped frames total を確認できます。
 
 ## 位置の測定
 
