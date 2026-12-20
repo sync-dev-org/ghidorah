@@ -247,7 +247,7 @@ CLAP の parameter は `name` と path に十進文字列の parameter id を使
 
 `ParameterInfo` は plugin の `default_value`、CLAP の flag をそのまま持つ `clap_flags`、`/` で階層を表す `module` を返します。`value_text` は同じ snapshot の `real_value` を表示する文字列で、plugin が変換できない時は `None` です。`value_texts` は `value` と `text` を持つ読み取り専用の `ParameterValueText` の list で、`STEPPED` の範囲の全整数値が 256 個以下なら、文字列を得られた値だけを持ちます。それを超える範囲と連続値には空の list を返し、現在値の文字列は別に返します。組み込みの parameter は `default_value=None`、`clap_flags=0`、`module=""`、`value_text=None` と空の list を返します。plugin が文字列や属性を変えて rescan を求めると、数値が同じでも `parameters(previous.revision)` に変化した parameter が現れます。
 
-`ClapSettings(ahead_blocks=N)` は 0〜250 の整数を受け、既定の 0 では同期して処理します。1 以上では別の thread が処理し、N block の遅延が加わります。`ahead_blocks=None` は差分での省略、0 は明示値です。一覧の insert は `ahead_blocks` と N を含む `latency_frames` を返します。OS や音声 device を clock にした mixer は、先行処理中に parameter を変更すると、その道を短く 0 へ下げてから反映します。同じ clock の同期処理中は次の block で反映します。
+`ClapSettings(ahead_blocks=N)` は 0〜250 の整数を受け、既定の 0 では同期して処理します。1 以上では別の thread が処理し、N block の遅延が加わります。`ahead_blocks=None` は差分での省略、0 は明示値です。一覧の insert は `ahead_blocks` と N を含む `latency_frames` を返します。OS や音声 device を clock にした mixer で実 block の処理が続く間、先行処理の worker は、変更を受け付けた後に取り込む最初の実 block の先頭で、その時点の最新の parameter の値を plugin に渡します。同じ clock の同期処理中は次の block で反映します。
 
 `clock: program` で active な CLAP plugin が `CLAP_PARAM_REQUIRES_PROCESS` を示す場合、mixer は、その insert が次の `process_program()` で処理する最初の block の先頭で、最後に受け付けた値を渡します。停止や restart で先に plugin が inactive になった場合は、その時に値を渡します。処理を要しない parameter は、呼び出しのない間も `check()` で渡します。
 
