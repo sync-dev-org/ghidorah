@@ -197,6 +197,8 @@ CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成
 
 利用者は `mixer.open_insert_gui(gd.NodeKind.BUS, "main", "effect")` で、指定した insert の native GUI を mixer のアプリが動く Windows の desktop に開き、`close_insert_gui` に同じ引数を渡して閉じます。strip は `gd.NodeKind.STRIP` で指定します。同じ plugin の複数の insert は別の window を持ちます。GUI の拡張、埋め込み、desktop が使えない時は、開く操作が `ValueError` で理由を返します。Linux の native GUI には対応していません。一覧の insert の `gui_open` と revision の差分で開閉を追えます。開閉状態は構成と YAML に含みません。insert の削除、plugin の restart、mixer の作り直し、stop、close で GUI を閉じます。
 
+`mixer.configuration_revision()` は plugin を呼ばずに構成の版を返します。書ける parameter の同じ値を plugin が繰り返し出力した時など、構成の内容が同じでも版が進む場合があります。`mixer.configuration_revision(structure=True)` は、最後に構造を変えたか mixer を作り直した時の版を返します。どちらも起きていない時は最初の版を返します。
+
 `mixer.parameters()` は entity と parameter の名前、path、型、範囲、目標値、revision を返します。`mixer.parameters(previous.revision)` は変わった値と削除の記録を返します。利用者は読み手ごとに revision を保持します。一覧の path は先頭の `/` を持たず、名前の中の `/` と `%` を含め UTF-8 の要素として percent encode 済みです。
 
 `EntityInfo.layout` は strip / bus の形式、`channels` はそれぞれの構成の ch 数です。strip は input、first_channel、direct_outs、bus は output と output_channels を持ちます。出口のない bus は空の名前と空 list を返します。insert は parent_kind、parent_name、insert_kind、枠内の order を持ちます。EQ と dynamics の parameter は strip / bus entity に帰属し、name は `eq/peak1/gain_db`、path は `strips/voice/eq/peak1/gain_db` の形です。`ParameterInfo.order` は同じ entity 内で input gain、EQ、dynamics、delay、fader、mute、PAN の処理順で、範囲の端を含むかは minimum_inclusive / maximum_inclusive が示します。以前に得た snapshot は、構成を変えた後も自分の値を保ちます。
@@ -230,7 +232,7 @@ mixer.stop_recorder("ISO")
 
 `start_recorders([gd.RecorderStart("ISO"), gd.RecorderStart("mix")])` は、指定した複数の Recorder を同じ frame から始めます。`RecorderStart(port, name="")` と `start_recorder(port, name="")` の名前を省くと、native は時差付きの時刻、Recorder 名と時刻の小数部分から folder 名を作ります。指定した名前の folder が既にある時は、録り始めを拒否します。
 
-`RecorderState` は `recording`、`folder`、`reason`、`finalized`、`start_frame`、`frames`、`files`、`gaps` を持ちます。`start_frame` は mixer の開始位置、`frames` は writer が書き終えた frame の数です。各 gap は録音開始からの `frame` と長さ `frames` を持ちます。`finalized` は header と説明の file を閉じ終えたかを示します。録音中の値と停止後の値は構成に含みません。
+`RecorderState` は `recording`、`folder`、`reason`、`finalized`、`start_frame`、`frames`、`files`、`gaps` を持ちます。`start_frame` は mixer の開始位置、`frames` は writer が書き終えた frame の数です。各 gap は録音開始からの `frame` と長さ `frames` を持ちます。録音ごとの `finalized` は、Recorder が全 ch の WAV と説明の file を書き終え、全て閉じた時に `True` になります。書き込みの失敗で録音が止まった時は、終了処理が成功しても `False` のままです。`reason` は停止理由と、終了処理にも失敗した場合はその失敗を示します。録音中の値と停止後の値は構成に含みません。
 
 型で組み立てる時は `gd.Port("ISO", gd.PortKind.RECORDER, output=gd.RecorderOutput(channels=2, directory="recordings"))` を使います。strip の `direct_outs` は `gd.DirectOut(gd.TapPosition.INPUT, "ISO", [0, 1])` などの list です。`None` と `direct_outs=[]` は MERGE の差分で今の対応を保ちます。全ての位置を外す時は、`direct_outs=[]` を選んだ RESET、または空の list を持つ完全な構成を使います。一覧の strip の `EntityInfo.direct_outs` も同じ値を返します。
 

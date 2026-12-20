@@ -1,14 +1,14 @@
 # ghidorah
 
-ghidorah は、Windows の音声 device と network の音の流れをつなぐための音声 tool です。
+ghidorah は、C、C++、Python の program に組み込んで、音を受け取り、処理し、送り出す library です。strip、bus、send、insert を持つ mixer は clock と sample rate の違いを吸収します。ghidorah は CLAP の plugin を host し、音の大きさを計測できます。Windows と Linux では、C ABI、C++ の header、Python の binding から、独自の UDP protocol で network の音を送受信できます。Windows では、録音と再生の音声 device を mixer で network の音の流れにつなげます。Player は音の file を mixer に流し、試験の音の発生器は mixer に試験の音を渡します。Recorder は mixer の音を file に録ります。開発者は必要な部品を選んで組み込めます。network の音を送り受けする部品だけが要る場合は `ghidorah-protocol` を使えます。Windows の exe と遠隔の制御の application `ghidorah-control` は、この library を使う application です。
 
 ## mixer と公開 API
 
-利用者は Windows と Linux の C ABI、C++ の header、Python から、独自の UDP protocol で音を送受信し、strip、bus、send、insert を持つ mixer を使えます。Windows の mixer は録音と再生の音声 device も使います。Linux の音声 device は対象に含めません。
+開発者は、Windows と Linux で C ABI、C++ の header、Python の binding から mixer を組み立てられます。録音と再生の音声 device に対応する OS は Windows です。
 
-利用者は、外の接続を名前付きの port とし、input と output の一方または両方を宣言します。YAML と型を持つ API は同じ構成を表します。Recorder の出口は、bus と strip の三つの位置の音を、時刻を揃えた ch ごとの mono float32 WAV に録ります。program は、受理済みの完全な構成を読み出し、編集して反映し、YAML に保存できます。native は、作り直しを要する変更を、呼び手が許した時だけ作り直します。
+開発者は、外の接続に port の名前を付け、`input` と `output` の一方または両方を宣言します。YAML と型を持つ API は同じ構成を表します。Recorder は、bus の音と strip の三つの位置の音を、時刻を揃えて ch ごとの mono float32 WAV に録ります。開発者は、mixer が受け付けた完全な構成を program から読み出し、編集して反映し、YAML に保存できます。ghidorah は、構成の変更に mixer の作り直しが必要な時、呼び手が許した場合にだけ mixer を作り直します。
 
-Windows の exe は、YAML の mixer を動かし、port の向きごとに前の表示の後の統計の増分を示し、音の大きさも表示します。exe の check は音声 device と network の port を開かずに構成を検査します。遠隔の制御の application ghidorah-control は、REST と WebSocket、ブラウザの簡易 UI を提供します。利用者は同じ Release の ghidorah-protocol、ghidorah、ghidorah-control の三つの wheel を同じ Python の環境に入れて使えます。
+Windows の exe は、YAML の設定から mixer を動かし、port の向きごとに前の表示からの統計の増分を示します。exe は音の大きさも表示します。exe の `check` は音声 device と network の port を開かずに構成を検査します。遠隔の制御の application `ghidorah-control` は、REST、WebSocket とブラウザの簡易 UI を提供します。利用者は、同じ Release の `ghidorah-protocol`、`ghidorah`、`ghidorah-control` の三つの wheel を同じ Python の環境に入れて、この application を使えます。
 
 ## 使い始める
 

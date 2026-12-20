@@ -194,6 +194,12 @@ program は `/ws` に接続します。各接続は native の level reader、st
 
 受け手は parameters の removed=true の行を一覧から外します。同じ値の複数の変更は最新値にまとまる場合があります。作り直し後は generation が変わり、接続は全体の一覧と新しい運転の level を受けます。同じ構成の書き戻しは generation と reader を保ちます。
 
+application は全接続で構成の保存を共有します。CLAP の host は、再走査中に parameter の属性を取得できない間も、plugin が求めた flush を行います。process または flush が正常に終わると、host は出力された parameter がその時点で読み取り専用と分かる場合を除いて、state の保存を求めます。前と同じ値を出力した場合や、書き込みの権限がまだ分からない場合も保存を求めます。
+
+停止中の plugin が flush で値を出力し、その flush が終わる前に同じ parameter の参照を消すよう求めた場合も、host は出力を捨てる前に同じ条件で保存を判断します。host は後で属性や値を読み直した時や参照を消した時に、同じ出力について再び保存を求めません。表示の文字だけが変わった時や、出力がないまま参照を消した時も、host は保存を求めません。`check()` は複数の保存の要求を一回にまとめます。application は同じ generation で前に送った構成と同じ内容なら再送を省きます。
+
+application は構成の保存に失敗すると、次の処理で保存を試し直します。構成と一覧が揃うまでは、現在の generation で最後の構造変更を受け取った接続だけが計測の値を受け続けます。その接続が途中の値の変更を受け取っていなくても同じです。application は構造を切り替えている間と、新しい構造を初めて公開するまでは、どの接続の計測の区間も読み進めません。
+
 ブラウザ内で次の JavaScript を実行すると、program は同じ server の message を受け取れます。
 
 ```javascript
@@ -310,7 +316,15 @@ upload の呼び手は、元の file 名を `filename` の query に、file の�
 
 `GET /player-sources` は、宣言済みの Recorder の directory にある一回の録音の folder を、録り始めの新しい順に返します。各行は `path`、`name`、`kind: "recording"`、`started_at`、`duration_seconds`、`channels`、`selectable`、`reason`、`recorder_port`、`downloadable`、`download_url` を持ちます。application は読めない録音にも理由を付け、読めない時刻、長さ、ch 数を null で返します。録音中の行は `selectable=false`、`downloadable=false` と理由を持ちます。
 
-`GET /recordings/zip` は、query の `port` に Recorder の port 名、`name` に一回の録音の folder 名を受けます。application は、その folder の全 file (ch ごとの WAV と `recording.json` を含む) を圧縮しない ZIP にして、`Content-Type: application/zip`、`Content-Disposition: attachment` とともに順に渡します。ZIP 内の file 名は録音の folder を基準とする相対 path です。application は録音中の要求を 409 と理由で拒否し、Recorder の directory の外を指す名前や file を 422 と理由で拒否します。
+application は、一覧と ZIP の要求ごとに、最後に保存できた構成から一度だけ Recorder の directory を選びます。新しい構成の保存に成功すると、次の要求から新しい宣言を使います。一覧、ZIP、Player の start は、最終の説明 `recording.json` を読み、録音を使えるか判断します。一覧は、`recording.inprogress.json` だけがある録音を、閉じ終えていない録音として表示します。作業中の録音、`finalized` が偽の録音、説明を読めない録音への ZIP は 409、Player の start は 422 と理由を返します。application は、`finalized` の欄が無い以前の形式の完全な説明を、確定済みの録音の説明として扱います。
+
+`GET /recordings/zip` は、query の `port` に Recorder の port 名、`name` に一回の録音の folder 名を受けます。application は、その録音の ch ごとの WAV、`recording.json`、補足の file を圧縮しない ZIP にして、`Content-Type: application/zip`、`Content-Disposition: attachment` とともに順に渡します。application は録音の folder の直下にある作業用の file `recording.inprogress.json` と `recording.json.tmp` を ZIP の対象から除きます。同じ名前の補足 folder の中の file は ZIP に含めます。ZIP 内の file 名は録音の folder を基準とする相対 path です。
+
+各 file は、親の directory を順にたどって最初に説明の file `recording.json` または作業中の記録の file `recording.inprogress.json` が見つかる folder の録音に属します。application は、配下にある別の録音の file と、その file を指す link を ZIP の対象から除きます。別の録音の保存先も Recorder の directory として宣言してあれば、一覧にはその録音の行も出ます。application は Recorder の directory の外を指す録音名や、録音の folder の外を指す file を 422 と理由で拒否します。
+
+application は ZIP に入れる file を一つずつ開き、その名前が開いた file を指すことと、その file が選んだ録音に属することを確かめてから、同じ file を読みます。子の録音の準備を取り消して同名で始め直しても、親の ZIP に子の file は入りません。application は、調べられない補足の file や開けない補足の file を省きます。配下の folder の中身や、どの録音に属するかを確認できない場合も、その folder を省きます。
+
+選んだ録音の `recording.json` と、そこに記載された全 ch の WAV は必須です。application は、選んだ録音の folder で file の一覧を取得できない場合も、必須の file を名前で探します。ch の WAV の欠落が送信前に分かれば application は 409 を返し、送信中に分かれば送信を中断します。
 
 各 Player の状態は `name`、`playing`、`loop`、`ended`、`path`、`reason`、`sample_rate`、`start_frame`、`position_frames`、`total_frames`、`gaps` を持ちます。upload した file を指す状態は、元の file 名を `source_name` に持ちます。位置と全長は file の sample rate の frame、`start_frame` は mixer の frame です。各 gap は開始後の mixer の `frame` と長さ `frames` を持ちます。Player は終わりに達すると既定では音を 0 にして止まり、`ended=true` と `reason: "end of file"` を返します。`loop=true` は頭へ戻って繰り返します。application は接続時、変化後と作り直し後の状態を、WebSocket の `{"type":"players","generation":"…","players":[…]}` として送ります。この配列も upload した file の `source_name` を含み、全 Player を外した時は空の配列になります。
 

@@ -119,6 +119,10 @@ Recorder は mixer の sample rate で、値を範囲の端に揃えずに float
 
 folder の `recording.json` は開始時刻、sample_rate、各 ch の file と開始時のつなぎ先、録音中のつなぎ先の変更と frame、0を書いた欠けの位置と長さを持ちます。途中の frame と gap は録音開始からの相対位置です。書き込みが追いつかない時も mixer は音を流し、writer は同じ長さの0で録音の時刻を保ちます。書き込みそのものが失敗した時は、その Recorder の録音だけが止まり、状態に理由と file を閉じられたかを返します。
 
+Recorder は録音の準備で `recording.inprogress.json` を一度だけ書き、開始時刻、Recorder の名前、ch 数、各 ch の WAV 名を記録します。Recorder は全 ch の WAV を書き終えて閉じると、`finalized: true` を持つ説明を同じ folder の `recording.json.tmp` に書いて閉じ、`recording.json` の名前へ移して一度だけ公開します。Recorder は公開した説明を読み取り専用の記録として扱います。書き込みや終了処理が失敗した時は、Recorder は状態に理由を示し、書ける範囲で `finalized: false` の説明を公開します。
+
+録音の準備や一括の開始に失敗した時は、Recorder は準備した WAV を先に片付けます。Recorder は、準備で作った録音の folder に作業中の記録だけが残った時に、その記録と空の folder を片付けます。親と子の録音を別々の要求で準備した時も、両方の取り消しが済んだ段階で、準備が作った空の階層を子から親へ片付けます。既存の folder や補足の file は残り、削除できない file が残る録音には作業中の記録が残ります。録音の folder を片付けた後は、同じ名前で録り直せます。
+
 `recording.json` の `files` は ch ごとの `{channel, name}`、`initial_connections` は同じ順の ch ごとのつなぎ先の配列です。つなぎ先は `kind` (`bus` / `strip`)、`name`、`channel` を持ち、strip では `position` も持ちます。`routing_changes` は `{frame, connections}`、`gaps` は `{frame, frames}` の配列です。`started_at` は時差付きの時刻、`start_frame` は mixer の開始位置、`frames` は書いた frame 数、`reason` は終了の理由です。
 
 bus の出口と direct out は録音中も変更できます。触れる ch は短く0へ下がって戻り、ほかの ch と録音の長さを保ちます。Recorder の ch 数または directory を変える変更と mixer の作り直しは、対象の録音を止めて file を閉じ、状態に理由を残します。録音中か、録っている folder と停止理由は状態であり、構成や YAML の保存には入りません。
@@ -497,6 +501,8 @@ live の構成の変更は、変更が触れない音を保ちます。変更が
 ## 一覧、値一つの操作、port の状態
 
 CLAP の native GUI は、C ABI の `ghidorah_mixer_open_insert_gui(mixer, kind, node, insert)` と `ghidorah_mixer_close_insert_gui`、C++ の `open_insert_gui(kind, node, insert)` と `close_insert_gui` で開閉します。kind は `GHIDORAH_NODE_STRIP` または `GHIDORAH_NODE_BUS` です。利用者は program の main thread から操作し、同じ thread の loop で `check()` を呼んで window の message を処理します。Windows の desktop に、insert ごとの window を作って plugin の GUI を埋め込みます。GUI の拡張、埋め込み、desktop が使えない時 (Linux を含む) は理由を返して失敗します。insert の一覧の `gui_open` と revision は開閉を示し、構成と YAML は開閉状態を含みません。insert の削除、plugin の restart、mixer の作り直し、停止と破棄で GUI を閉じます。
+
+C ABI の `ghidorah_mixer_configuration_revision(mixer, 0, &revision)` と C++ の `mixer.configuration_revision()` は、plugin を呼ばずに構成の版を返します。plugin が書き込み可能な parameter の値を繰り返し出力する場合など、保存する内容が同じでも構成の版は進むことがあります。利用者が C の第 2 引数を 1、または C++ の引数を `true` にすると、関数は最後に構造を変えたか mixer を作り直した時の版を返します。どちらも起きていない時は最初の版を返します。
 
 C++ / Python の `parameters(after_revision=0)` と C ABI の `ghidorah_mixer_parameters` は、entity と parameter の snapshot を返します。revision が 0 なら全体、それ以外なら前の revision から変わった値と削除を示します。snapshot は名前と配列を所有し、mixer の破棄後も値を保ちます。C は `ghidorah_parameter_snapshot_destroy` で snapshot を破棄します。
 
