@@ -221,18 +221,33 @@ network の入口は `mixer.port_state(name, side).format_mismatch` と `reader.
 
 ## Recorder の操作
 
-[Recorder の設定例](mixer.md#mixer-の音を-file-に録る) のように宣言した mixer では、次の操作で録音します。
+[Recorder の設定例](mixer.md#mixer-の音を-file-に録る) のように宣言した mixer を動かし、`start_recorder(port, name="", pre_roll_ms=0)` で録り始めます。
 
 ```python
-mixer.start_recorder("ISO", "take-01")
-state = mixer.recorder_state("ISO")
-print(state.recording, state.folder)
-mixer.stop_recorder("ISO")
+start = mixer.start_recorder("ISO", "take-01", pre_roll_ms=100)
+print(start.takes[0].name, start.requested_frame, start.frame)
 ```
 
-`start_recorders([gd.RecorderStart("ISO"), gd.RecorderStart("mix")])` は、指定した複数の Recorder を同じ frame から始めます。`RecorderStart(port, name="")` と `start_recorder(port, name="")` の名前を省くと、native は時差付きの時刻、Recorder 名と時刻の小数部分から folder 名を作ります。指定した名前の folder が既にある時は、録り始めを拒否します。
+`start_recorders(starts, pre_roll_ms=0)` は、`[gd.RecorderStart("ISO"), gd.RecorderStart("mix")]` のような Recorder の組を同じ frame から始めます。`switch_recorders(starts, pre_roll_ms=0)` も `gd.RecorderStart(port, name="")` の一覧を受けます。名前を省くと、ghidorah は実際の開始時刻と Recorder の名前を使って名前を作ります。指定した名前の folder が既にある場合など、録音先の準備に失敗した理由は状態で確認できます。
 
-`RecorderState` は `recording`、`folder`、`reason`、`finalized`、`start_frame`、`frames`、`files`、`gaps` を持ちます。`start_frame` は mixer の開始位置、`frames` は writer が書き終えた frame の数です。各 gap は録音開始からの `frame` と長さ `frames` を持ちます。録音ごとの `finalized` は、Recorder が全 ch の WAV と説明の file を書き終え、全て閉じた時に `True` になります。書き込みの失敗で録音が止まった時は、終了処理が成功しても `False` のままです。`reason` は停止理由と、終了処理にも失敗した場合はその失敗を示します。録音中の値と停止後の値は構成に含みません。
+録り始めと切り替えの `pre_roll_ms` は 0〜10,000 ms の整数です。符号付き 32 bit の整数で 0 ms 未満または 10,000 ms を超える値を渡すと、呼び出しは `ValueError` を送出します。符号付き 32 bit の整数に収まらない値は、引数を変換する段階で `TypeError` になります。いずれの場合も録音先の準備は始まらず、Recorder の状態は変わりません。受け付けた長さだけ take の開始を前に置きます。そこまで音が残っていなければ、全ての対象 Recorder に残る最も古い共通の位置を使います。
+
+単体でも一括でも、切り替えには全ての対象 Recorder が録音中で、実際に使う共通の境界が各 Recorder の現在の take の開始位置より後にあることが必要です。一つでも条件を満たさなければ、呼び出しは `ValueError` を送出して要求全体を拒否します。録音中の Recorder は現在の take を録り続けます。次の例は `recorder_state("ISO")` の `preparing` が `False`、`recording` が `True` で、50 ms を超える長さの frame を書いた後に実行します。
+
+```python
+switch = mixer.switch_recorders([gd.RecorderStart("ISO", "take-02")], pre_roll_ms=50)
+```
+
+受け付けた切り替えは、全ての次の take の準備ができた時に、全てを同じ frame で切り替えます。一つでも録音先の準備に失敗した時は、各 Recorder が前の take を録り続け、`recorder_state(port).switch_error` に理由を示します。`pending_switch` は準備中の切り替え先の名前、`take_name` は現在の take の名前です。`take_name` が `"take-02"` になった後、その take を次のように止められます。
+
+```python
+stop = mixer.stop_recorder("ISO")
+print(stop.takes[0].name, stop.frame)
+```
+
+録り始め、切り替え、停止は、境界の位置を決め、disk への書き込みや file を閉じる処理の完了を待たずに `RecordingOperation` を返します。`takes` の各要素は `port` と `name` を持ちます。録り始めと切り替えでは `requested_frame` が求めた開始位置、`frame` が実際に受け付けた境界です。停止ではどちらも終了の境界を示します。
+
+`RecorderState` の `requested_start_frame` は求めた開始位置、`start_frame` は mixer の frame での実際の開始位置、`frames` は writer が書いた frame の数です。状態は `recording`、`folder`、`reason`、`files`、`gaps` も持ちます。各 gap は録音開始からの `frame` と長さ `frames` を持ちます。停止した take の状態と、切り替えで閉じる take の `previous` の項目は、閉じている間は `closing` を示します。録音を読む時は、対象の take の `finalized` が `True` になってから `recording.json` や WAV を開きます。書き込みや終了処理に失敗した場合は `reason` に理由が出て、`finalized` は `False` のままです。録音中の値と停止後の値は構成に含みません。
 
 型で組み立てる時は `gd.Port("ISO", gd.PortKind.RECORDER, output=gd.RecorderOutput(channels=2, directory="recordings"))` を使います。strip の `direct_outs` は `gd.DirectOut(gd.TapPosition.INPUT, "ISO", [0, 1])` などの list です。`None` と `direct_outs=[]` は MERGE の差分で今の対応を保ちます。全ての位置を外す時は、`direct_outs=[]` を選んだ RESET、または空の list を持つ完全な構成を使います。一覧の strip の `EntityInfo.direct_outs` も同じ値を返します。
 

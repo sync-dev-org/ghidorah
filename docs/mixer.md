@@ -113,7 +113,13 @@ sends:
 
 Recorder は mixer の sample rate で、値を範囲の端に揃えずに float32 を書きます。Recorder の output は sample_rate、sample_format、buffer_ms を持たず、clock に選べません。bus は出口を一つ持ちます。同じ mix を再生しながら録る時は、別の bus を作って bus から bus へ送り、その bus を Recorder に割り当てます。
 
-録り始めと停止は [Python](python.md#recorder-の操作)、C ABI / C++、[遠隔の制御の application](control.md#recorder-の操作) から行います。一度に始める複数の Recorder は、同じ mixer の frame から書き始めます。一つの Recorder の全 ch は同じ位置で止まります。宣言だけでは録り始めません。
+利用者は C ABI / C++、[Python](python.md#recorder-の操作)、[遠隔の制御の REST](control.md#recorder-の操作) から、録り始め、停止、take の切り替えを行います。各操作は mixer の frame で録音の境界を決め、disk への書き込みや file を閉じる処理の完了を待たずに返ります。一度に始める複数の Recorder は共通の frame から書き始め、一つの Recorder の全 ch は同じ frame で止まります。宣言だけでは録り始めません。
+
+録り始めと切り替えでは、take の始まりを前に置く長さを `pre_roll_ms` に整数で指定できます。既定は 0 ms、範囲は 0〜10,000 ms です。0 ms 未満または 10,000 ms を超える値を渡すと、C ABI は `GHIDORAH_INVALID_ARGUMENT` を返し、C++ は `std::invalid_argument` を送出します。この場合、録音先の準備は始まらず、Recorder の状態は変わりません。ghidorah は受け付ける長さを最も近い整数の frame 数に丸め、操作を受けた位置から引きます。その位置の音が全ての対象 Recorder に残っていない場合は、全てに残る最も古い共通の位置から書き始めます。
+
+切り替えには、全ての対象 Recorder が録音中で、実際に使う共通の境界が各 Recorder の現在の take の開始位置より後にあることが必要です。一つでも条件を満たさなければ、単体でも一括でも要求全体を拒否します。C ABI は `GHIDORAH_INVALID_ARGUMENT` を返し、C++ は `std::invalid_argument` を送出します。録音中の Recorder は現在の take を録り続けます。
+
+受け付けた切り替えは、全ての次の take の準備ができた時に成立します。前の take の全 ch は次の take が始まる frame で終わります。始まりを前に置いた場合も、全ての対象 Recorder が同じ境界を使います。一つでも録音先の準備に失敗した場合は、各 Recorder が前の take を録り続け、状態の `switch_error` に理由を示します。切り替えが成立した後に前の take を閉じる処理が失敗した場合は、その take の状態に理由を示し、次の take は録音を続けます。
 
 一回の録音は一つの folder に入り、全 ch がそれぞれ mono float32 WAV を持ちます。つないでいない ch も0を書き、長さを揃えます。file 名は `ch-1` からの番号と、開始時の bus / strip と ch、tap の名前から作ります。一つの Recorder の ch につなぐ bus または strip の tap は一つなので、その名前を一度だけ書き、足し合わせる ch の番号を `+` でつなぎ、3 つ以上続く番号を `~` で縮めます。例えば、64 ch の bus `b` の全 ch を一つの ch に足すと `ch-1_bus-b-0~63.wav`、strip `s` の ch 3 の `pre_fader` は `ch-2_strip-s-3-pre_fader.wav` になります。file 名に入れる bus と strip の名前は 64 byte までにし、全てのつなぎ先は `recording.json` が持ちます。構成と説明の file の ch 番号は0から数えます。通常の WAV は IEEE float の fmt と frame 数を持つ fact を含み、32 bit の大きさの上限を超えた file は閉じる時に RF64 になります。一つの ch の file は分割しません。
 
@@ -123,11 +129,26 @@ Recorder は録音の準備で `recording.inprogress.json` を一度だけ書き
 
 録音の準備や一括の開始に失敗した時は、Recorder は準備した WAV を先に片付けます。Recorder は、準備で作った録音の folder に作業中の記録だけが残った時に、その記録と空の folder を片付けます。親と子の録音を別々の要求で準備した時も、両方の取り消しが済んだ段階で、準備が作った空の階層を子から親へ片付けます。既存の folder や補足の file は残り、削除できない file が残る録音には作業中の記録が残ります。録音の folder を片付けた後は、同じ名前で録り直せます。
 
-`recording.json` の `files` は ch ごとの `{channel, name}`、`initial_connections` は同じ順の ch ごとのつなぎ先の配列です。つなぎ先は `kind` (`bus` / `strip`)、`name`、`channel` を持ち、strip では `position` も持ちます。`routing_changes` は `{frame, connections}`、`gaps` は `{frame, frames}` の配列です。`started_at` は時差付きの時刻、`start_frame` は mixer の開始位置、`frames` は書いた frame 数、`reason` は終了の理由です。
+`recording.json` の `files` は ch ごとの `{channel, name}`、`initial_connections` は take の開始位置でのつなぎ先を ch 順に並べた配列です。つなぎ先は `kind` (`bus` / `strip`)、`name`、`channel` を持ち、strip では `position` も持ちます。`routing_changes` は `{frame, connections}`、`gaps` は `{frame, frames}` の配列です。`started_at` は時差付きの時刻、`requested_start_frame` は求めた開始位置、`start_frame` は mixer の frame での実際の開始位置、`frames` は書いた frame 数、`reason` は終了の理由です。切り替えと前の take の終了処理が成功すると、前の take の `start_frame + frames` は次の take の `start_frame` と一致します。
 
 bus の出口と direct out は録音中も変更できます。触れる ch は短く0へ下がって戻り、ほかの ch と録音の長さを保ちます。Recorder の ch 数または directory を変える変更と mixer の作り直しは、対象の録音を止めて file を閉じ、状態に理由を残します。録音中か、録っている folder と停止理由は状態であり、構成や YAML の保存には入りません。
 
-C++ の `Mixer::start_recorder(name, recording_name)`、`start_recorders(vector<RecorderStart>)`、`stop_recorder(name)`、`recorder_state(name)` が操作を持ちます。C ABI は `ghidorah_mixer_recorders_start`、`ghidorah_mixer_recorder_stop`、`ghidorah_mixer_recorder_state` を持ち、state の snapshot は `ghidorah_recorder_snapshot_get` で読み、`ghidorah_recorder_snapshot_destroy` で破棄します。Recorder と direct out の構成の struct は mixer の C ABI major 11 を使います。
+### C ABI と C++ の Recorder 操作
+
+| 操作 | C ABI | C++ の `Mixer` |
+|---|---|---|
+| 指定した Recorder で録り始める | `ghidorah_mixer_recorders_start_at` | `start_recorder_at(port, name, pre_roll_ms)` または `start_recorders_at(starts, pre_roll_ms)` |
+| 指定した Recorder の take を切り替える | `ghidorah_mixer_recorders_switch` | `switch_recorders(starts, pre_roll_ms)` |
+| 一つの Recorder を止める | `ghidorah_mixer_recorder_stop_at` | `stop_recorder_with_boundary(port)` |
+| 一つの Recorder の状態を読む | `ghidorah_mixer_recorder_state` | `recorder_state(port)` |
+
+録り始めと切り替えでは、C ABI に `ghidorah_recorder_start` の配列と要素数を、C++ に `RecorderStart` の vector を渡します。各要素は、Recorder の `port` と新しい take の `name` を持ちます。名前を空にすると、ghidorah は実際の開始時刻と Recorder の名前を使って名前を作ります。C ABI では `name` に NULL も渡せます。
+
+C ABI の利用者は `out` で受け取った `ghidorah_recording_operation` を `ghidorah_recording_operation_get` で読み、`ghidorah_recording_operation_destroy` で破棄します。C++ は同じ境界と take の情報を `RecordingOperation` として返します。操作結果の `takes` は Recorder の `port` と take の `name` の組を持ち、C ABI の `take_count` はその組の数です。録り始めと切り替えでは、`requested_frame` が求めた開始位置、`frame` が実際に受け付けた境界です。停止では、両方の欄に終了の境界が入り、`takes` は止めた take を示します。
+
+C ABI の `ghidorah_mixer_recorders_start` と `ghidorah_mixer_recorder_stop`、C++ の `start_recorder`、`start_recorders`、`stop_recorder` も使えます。これらの録り始めは 0 ms で行います。境界が必要な場合は表の操作を使います。Recorder と direct out の構成の struct は mixer の C ABI major 11 を使います。
+
+C ABI の状態は `ghidorah_recorder_snapshot_get` と `ghidorah_recorder_snapshot_details` で読み、`ghidorah_recorder_snapshot_destroy` で破棄します。利用者は切り替えの準備中に `pending_switch` で次の take の名前を、準備に失敗した場合は `switch_error` で理由を確認できます。停止した take の状態と、切り替えで閉じる take の `previous` の項目は、閉じている間は `closing` を示します。停止後や切り替え後に録音を読む時は、対象の take の状態で `finalized` が真になってから、その take の `recording.json` や WAV を開きます。
 
 ## file を mixer の入口として流す
 

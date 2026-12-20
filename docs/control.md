@@ -198,7 +198,7 @@ application は全接続で構成の保存を共有します。CLAP の host は
 
 停止中の plugin が flush で値を出力し、その flush が終わる前に同じ parameter の参照を消すよう求めた場合も、host は出力を捨てる前に同じ条件で保存を判断します。host は後で属性や値を読み直した時や参照を消した時に、同じ出力について再び保存を求めません。表示の文字だけが変わった時や、出力がないまま参照を消した時も、host は保存を求めません。`check()` は複数の保存の要求を一回にまとめます。application は同じ generation で前に送った構成と同じ内容なら再送を省きます。
 
-application は構成の保存に失敗すると、次の処理で保存を試し直します。構成と一覧が揃うまでは、現在の generation で最後の構造変更を受け取った接続だけが計測の値を受け続けます。その接続が途中の値の変更を受け取っていなくても同じです。application は構造を切り替えている間と、新しい構造を初めて公開するまでは、どの接続の計測の区間も読み進めません。
+application は構成の保存に失敗すると、次の処理で保存を試し直します。構成と一覧が揃うまでは、現在の generation で最後の構造変更を受け取った接続だけが計測の値を受け続けます。その接続が途中の値の変更を受け取っていなくても同じです。application は構造を切り替えている間と、新しい構造を初めて公開するまでは、どの接続についても計測を読む位置を進めません。
 
 ブラウザ内で次の JavaScript を実行すると、program は同じ server の message を受け取れます。
 
@@ -282,10 +282,22 @@ strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の�
 | GET | `/recorders` | `recorders` の配列で全 Recorder の状態を読みます |
 | GET | `/recorders/<port>` | 一つの Recorder の状態を読みます |
 | POST | `/recorders/<port>/start` | `{"name":"take-01"}`、または自動名の `{}` で録り始めます |
-| POST | `/recorders/<port>/stop` | 録音を止めて file を閉じ、状態を返します |
+| POST | `/recorders/<port>/switch` | `{"name":"take-02","pre_roll_ms":50}` のように、録音中の Recorder を次の take に切り替えます |
+| POST | `/recorders/<port>/stop` | 終了の frame を決め、file を閉じる処理の完了を待たずに状態と操作結果を返します |
 | POST | `/recorders/start` | `{"starts":[{"port":"ISO"},{"port":"mix"}]}` の全 Recorder を同じ frame から始めます |
+| POST | `/recorders/switch` | `{"starts":[{"port":"ISO","name":"take-02"},{"port":"mix"}],"pre_roll_ms":50}` の全 Recorder を同じ frame で切り替えます |
 
-利用者は path に置く port 名を percent encode します。状態は `name`、`recording`、`folder`、`reason`、`finalized`、`start_frame`、書き終えた `frames`、`files`、`gaps` を持ちます。各 gap は録音開始からの `frame` と長さ `frames` です。WebSocket は変化後の状態を `type: "recorders"` として送り、既定の読取り間隔で browser が追います。
+利用者は path に置く port 名を percent encode します。録り始めと切り替えでは、Recorder ごとの `name` を省くと ghidorah が名前を作ります。いずれの要求も、take の始まりを前に置く長さを JSON の最上位の `pre_roll_ms` に 0〜10,000 ms の整数で渡せます。既定は 0 ms です。0 ms 未満または 10,000 ms を超える値を渡すと、application は要求を受け付けず HTTP 422 を返します。この場合、録音先の準備は始まらず、Recorder の状態は変わりません。求めた位置の音が全ての対象 Recorder に残っていなければ、全てに残る最も古い共通の位置から書き始めます。切り替えでは、前の take は次の take が始まる frame で終わります。
+
+録り始め、停止、切り替えの応答は、disk への書き込みや file を閉じる処理の完了を待たずに返ります。一つの Recorder を指定した応答は状態の各欄に `operation` を加えます。一括操作の応答は `recorders` の状態の配列と `operation` を返します。`operation.takes` は `{port, name}` の配列です。`operation.requested_frame` は求めた位置、`operation.frame` は実際に受け付けた境界です。停止では両方に終了の境界が入り、`takes` は止めた take を示します。
+
+単体でも一括でも、切り替えには全ての対象 Recorder が録音中で、実際に使う共通の境界が各 Recorder の現在の take の開始位置より後にあることが必要です。一つでも条件を満たさなければ、application は要求全体を拒否して HTTP 422 を返します。録音中の Recorder は現在の take を録り続けます。
+
+受け付けた切り替えは、全ての次の take の準備ができた時に成立します。利用者は状態の `pending_switch` で準備中の take の名前を、`take_name` で現在の take の名前を確認できます。一つでも録音先の準備に失敗した時は、全ての Recorder が前の take を録り続け、状態の `switch_error` に理由を示します。
+
+状態の `name` は Recorder の port 名です。状態は `recording`、`folder`、`reason`、`requested_start_frame` (求めた開始位置)、`start_frame` (実際の開始位置)、書き終えた `frames`、`files`、`gaps` も持ちます。各 gap は録音開始からの `frame` と長さ `frames` です。WebSocket は変化後の状態を `type: "recorders"` として送り、既定の読取り間隔で browser が追います。
+
+停止後は `GET /recorders/<port>` で対象の take の状態を読みます。切り替えで閉じる take の状態は同じ応答の `previous` に入ります。閉じている間は対象の take が `closing: true` を示します。利用者は対象の take の `finalized` が `true` になってから、その take の `recording.json` や WAV を開きます。
 
 ブラウザの Recorders は複数の Recorder と録音の名前を選ぶ子の window を開き、Start selected recorders で `/recorders/start` を呼んで同じ frame から録り始めます。既に録っている Recorder は選択から外します。Recorder の列は Recording name (空なら自動名)、Record と Stop、録音中か、録音の folder の名前と停止理由を示します。利用者が folder の名前に pointer を重ねると、tooltip は完全な server の path を示します。ch ごとの peak / RMS の meter と、絶対値が1を超えた sample の Interval / Total は、録音前と停止後も続きます。Edit strip で三つの位置ごとに Recorder と各 ch の割り当てを選べ、No Recorder でその位置を外せます。bus から録る時は、bus の出口の子の window で Recorder を選びます。
 
