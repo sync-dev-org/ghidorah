@@ -56,7 +56,7 @@ C では `<ghidorah/protocol.h>`、C++ では `<ghidorah/protocol.hpp>` を incl
 
 ## Python から使う
 
-Python の `ghidorah-protocol` は protocol の送り手と受け手だけを持ち、`ghidorah` は mixer も持ちます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、`Sender`、`Receiver`、`StreamConfig`、`SampleFormat`、`ReceiverStats`、`StreamFormat`、`FormatMismatchStats`、`TimeoutError` は同じ型を再び公開します。
+Python の `ghidorah-protocol` は protocol の送り手と受け手を持ち、`ghidorah` は mixer も持ちます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、送り手と受け手、設定と統計、[返答の結果](python.md#返答ごとに送信結果を読む)に使う公開の型を再び公開します。
 
 二つの package の wheel は Windows と Linux の x86_64 向けで、Python 3.12 以上で使える abi3 です。それぞれの wheel に `.pyi` と `py.typed` が入り、IDE や型の検査の tool から API の型を参照できます。
 

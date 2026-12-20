@@ -2,7 +2,7 @@
 
 package `ghidorah` は、C ABI を包む C++ の header による binding を提供します。利用者は Python 3.12 以上で、YAML と型を持つ構成から mixer を作れます。package 自体は command line の入口を持ちません。[遠隔の制御の application](control.md) は別の package です。
 
-protocol の送り手と受け手だけを使う利用者は、`ghidorah-protocol` を入れ、`import ghidorah_protocol` で使えます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、`StreamConfig`、`Sender`、`Receiver`、`SampleFormat`、`ReceiverStats`、`StreamFormat`、`FormatMismatchStats`、`TimeoutError` を同じ型として再び公開します。
+protocol の送り手と受け手だけを使う利用者は、`ghidorah-protocol` を入れ、`import ghidorah_protocol` で使えます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、送り手と受け手、設定と統計、返答の結果に使う公開の型を再び公開します。
 
 ## network の音を送受信する
 
@@ -35,6 +35,60 @@ print(gd.version())
 `read(timeout_ms)` が時間切れになった時は、組み込みの `TimeoutError` を継承する `gd.TimeoutError` が発生します。`gd.version()` は library と package の version を返します。
 
 `statistics().format_mismatch` は `FormatMismatchStats` で、宣言と違う音の packet の累計 `packets`、宣言した形式 `expected`、最後に受けた不一致の形式 `received` を持ちます。形式の `StreamFormat` は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。不一致の音は使いません。累計は datagram ごとなので fragment と重複も数え、不正な packet は数えません。不一致を一度も受けていなければ `received` は `None` です。正しい形式の音が来ても履歴を消さず、受け手を作り直すと累計は 0 になります。二つの型は `ghidorah_protocol` と `ghidorah` で同じ物です。
+
+## 返答ごとに送信結果を読む
+
+`Sender.begin_reply()` は、その送り手の中で増え続ける返答の識別子を返します。`write_reply(reply_id, samples)` は、呼び出すたびに返答の音を未送信の音の末尾に足します。`end_reply(reply_id)` は返答を閉じます。返答を開いている間、別の返答の開始や通常の `write()` は `ValueError` になります。空の書き込みは `ValueError`、buffer の空きに収まらない書き込みは `RuntimeError` になります。
+
+```python
+import time
+
+import ghidorah_protocol as gd
+
+stream = gd.StreamConfig(24000, 1)
+with gd.Receiver(stream, "127.0.0.1", 0) as receiver:
+    with gd.Sender(stream, "127.0.0.1", receiver.port) as sender:
+        reply_id = sender.begin_reply()
+        sender.write_reply(reply_id, [0.25] * sender.block_frames)
+        sender.write_reply(reply_id, [0.125] * sender.block_frames)
+        sender.end_reply(reply_id)
+
+        deadline = time.monotonic() + 1
+        result = sender.reply_result(reply_id)
+        while result.last.state is gd.SampleSendState.PENDING and time.monotonic() < deadline:
+            time.sleep(0.004)
+            result = sender.reply_result(reply_id)
+        print(result.first.state, result.first.accepted_ns)
+        print(result.last.state, result.last.accepted_ns, result.last_accepted_ns)
+```
+
+`reply_result()` は、最初と最後の sample、返答の音を含み OS が受け付けた最後の datagram の時刻 `last_accepted_ns`、読み取り時刻 `observed_ns` を返します。時刻は送り手の単調 clock の ns です。結果の読み取りは送信を進めず、datagram を送っている間にも使えます。最後の sample の結果は `end_reply()` まで `PENDING` です。空の返答や取り消した返答の両端は `has_sample` が `False` になります。
+
+| `SampleSendState` | 値の意味 |
+| --- | --- |
+| `PENDING` | 送信結果が未確定です。 |
+| `ACCEPTED` | OS の UDP 送信関数が datagram を受け付け、`accepted_ns` にその時刻が入ります。受信や再生は別の地点で観測します。 |
+| `REJECTED` | 送信されなかった理由が `reason` に入ります。 |
+
+`REJECTED` の理由は `OS_WOULD_BLOCK`（OS の送信 queue に空きがなかった）、`SEND_FAILED`（送信関数の失敗で送れなかった）、`EXPIRED`（buffer の長さより古くなって捨てた）、`CANCELLED`（取り消した）、`SENDER_STOPPED`（結果が出る前に送る thread が止まった）です。一つも datagram を受け付けていなければ `last_accepted_ns` は `None` です。
+
+送り手は最新の返答の結果を次の返答を始めるまで保ちます。新しい返答を始める時に、終了から 10 秒を過ぎた返答の結果を捨てます。捨てた結果と、送り手が発行していない識別子を読むと `ValueError` になります。
+
+`cancel_reply(reply_id)` は最新の返答について、最初の sample を含む datagram を OS が受け付ける前に使えます。`cancelled` が `True` なら、送り手は返答の未送信の音を `discarded_frames` frame 捨て、開いていれば閉じます。取り消した返答の読み取りでは両端に `CANCELLED` が入ります。送信時刻と stream の識別子は続き、待っている音が無い時は 0 を送ります。
+
+```python
+# ユーザーが話し始めた時に、稼働中の送り手と最新の識別子を渡す。
+def cancel_when_user_speaks(sender: gd.Sender, reply_id: int) -> None:
+    cancellation = sender.cancel_reply(reply_id)
+    if cancellation.cancelled:
+        print(cancellation.discarded_frames, "frames discarded")
+    else:
+        print("First sample accepted at", cancellation.first.accepted_ns)
+```
+
+最初の sample が受け付けられていれば、結果の `cancelled` は `False` になり、送り手は残りの音を送り続けます。最初の datagram が受け付けられず、同じ block の後ろの datagram が受け付けられた場合も、取り消しが捨てるのは queue に残っている音だけです。受け付けられた datagram は OS から取り戻せません。
+
+送る thread が送信の失敗で止まると、送り手は開いている返答を閉じ、その時までに書けた最後の sample を末尾として確定します。受け付けた時刻と既に確定した理由を保ち、まだ結果のない sample は `SENDER_STOPPED` になります。利用者は送り手を閉じるまで、保持の範囲にある結果を読めます。`write()`、`write_reply()`、`ping()` の呼び出しが進めた送信で失敗した時は、その呼び出しがエラーを返し、送り手は動き続けます。
 
 ## 型を持つ構成を作る
 
