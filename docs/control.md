@@ -430,7 +430,8 @@ generator_limit_seconds: 30.0
 録音 device が二つ以上ある時、beamforming の plugin は、相対位置が固定されたスピーカーから鳴らす試験の音を key で受けて、録音 device の間の時刻の基準を作り、state に保存します。`POST /calibration` に `{"position":"tv","kind":"reference"}` を送ると、application はこの測定を位置の測定と同じ手順で進めます。`kind` を省くか `"transfer"` にすると、位置の測定になります。どちらの測定も同じ設定の YAML を使います。
 
 - 発生器の音の種類を `white_noise` か `pink_noise` にします。application は測定ごとに発生器を新しく開始し、毎回異なる波形の試験の音を鳴らします
-- 発生器を受ける mono の strip を、スピーカーへの経路と、plugin の insert の key の両方へ送ります。plugin の insert の入力 port のうち main 以外の port は、1 ch の port 一つだけにします。application は、その port を送り先とし、発生器の strip を送り元とする key があることを確かめます
+- plugin の insert の key の送り元には、発生器を受ける strip、合流する bus、`output_bus` のどれかを指定します。送り元は mono にします。plugin の insert の入力 port のうち main 以外の port は、1 ch の port 一つだけにします。application は、その port が、この三つのどれかを送り元とする key を受けることを確かめます
+- 普段も TV へ出す音を key で受ける時は、合流する bus を指定します。例えば合流する bus が mono の `tv`、plugin の key の port の id が 17 なら、beamforming の insert に `keys: [{from: {bus: tv}, port_id: 17}]` と書きます。plugin は、普段は `hold_bus` を通した再生の音を、測定の間は試験の音だけを key で受けます
 - ほかの再生は `hold_bus` を通し、mic の bus を `hold_bus` へ送りません (上の、試験の音を `hold_bus` に戻さない決まりと同じです)。mixer の外の再生 (スピーカー自身の音など) は、利用者が測定の間止めます
 - `settle_seconds` は、`output_bus` からスピーカーを通って mic に届くまでの遅れ (実測、または導入の時に確かめた最大の値) を覆う長さにします。例えば TV の再生の経路では約 0.2 秒かかることがあります。application は出口の全 ch に音が出た後、この長さの音が出口を進んでから、plugin に基準を作る測定 (種類 23) を求めます
 - `generator_limit_seconds` は `3 * start_timeout_seconds + settle_seconds + result_timeout_seconds` より長くします。短いと結果の前に試験の音が止まり、測定は `failed / audio_path_failed` で終わって、application は `hold_bus` の mute を戻します
