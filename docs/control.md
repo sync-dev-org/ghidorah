@@ -88,7 +88,7 @@ GET /configuration は、mixer、clock と、ports、strips、buses、sends の�
 
 構成は、観測した receive_port、device の実際の channels、統計、generation を含みません。port の input と output は独立した設定を持ち、strip と bus は layout に mono / stereo / multi-mono を持ちます。send は from で strip または bus、to で送り先の bus を指します。send の channels の省略は native の既定の対応、空 list は接続なしです。出口を持たない bus は output と output_channels を省略します。
 
-録音 device の `input` は、見込む ch の数を JSON の整数 `expected_channels` (1〜64) で任意に受けます。例えば `{"name":"mic","kind":"device","input":{"device":"USB microphone","expected_channels":6}}` と宣言します。初めて mixer を作る時に録音 device を開けない場合は、指定した ch を無音にして起動します。GET と YAML の書き出しは指定した数を返し、停止理由は `/statistics` が返します。ブラウザの port 編集では Input expected channels に指定します。
+音声 device の `input` と `output` は、見込む ch の数を JSON の整数 `expected_channels` (1〜64) で任意に受けます。例えば `{"name":"speakers","kind":"device","output":{"device":"USB speakers","expected_channels":2}}` と宣言します。初めて mixer を作る時にこの device を開けない場合、mixer は指定した幅で起動し、録音 port を無音にして再生 port へ渡す音を捨てます。GET と YAML の書き出しは指定した数を返し、停止理由は `/statistics` が返します。ブラウザの port 編集では Input expected channels または Output expected channels に指定します。
 
 次の program は、上の YAML で動いている server から完全な構成を読み、fader の値を変えて PUT します。利用者は base_url を接続先に合わせます。
 

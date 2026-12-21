@@ -155,7 +155,7 @@ with gd.Mixer(recalled) as mixer:
 | `DeviceInput(device=None, sample_rate=None, ...)` | Windows の device 名。mode、sample の形式、buffer、clock_group、`expected_channels` を指定できます |
 | `RecorderOutput(channels=None, directory=None)` | ch 数 (1〜64) と file を置く directory です |
 | `DirectOut(position, output=None, output_channels=None)` | `TapPosition.INPUT` / `PRE_FADER` / `POST_MUTE`、Recorder 名と ch の割り当てです |
-| `DeviceOutput(device=None, sample_rate=None, ...)` | Windows の device 名。mode、sample の形式、buffer を指定できます |
+| `DeviceOutput(device=None, sample_rate=None, ...)` | Windows の device 名。mode、sample の形式、buffer、`expected_channels` を指定できます |
 | `Strip(name, input=None, channels=None, ...)` | port 名、ch 数。first_channel、direct_outs、parameters、inserts、eq、dynamics、layout も持ちます |
 | `Bus(name, channels=None, output=None, output_channels=None, ...)` | ch 数。任意の port 名、ch の割り当て、parameters、inserts、eq、dynamics、layout を持ちます |
 | `NodeReference(kind, name)` | 送り元の `NodeKind.STRIP` / `BUS` と名前です |
@@ -166,7 +166,7 @@ with gd.Mixer(recalled) as mixer:
 
 完全な構成の必須の値も constructor では省けますが、新しい entity の必須の値が欠けた完全な構成は native が拒否します。完全な構成で `sample_rate=None` の側は mixer の rate を使います。利用者が明示した 0 は無効です。`DeviceMode.EXCLUSIVE` が既定で、利用者は `SHARED` も選べます。
 
-`DeviceInput("USB microphone", expected_channels=6)` は、録音 device が示すと見込む ch の数を宣言します。初めて mixer を作る時にその device を開けない場合は 6 ch を無音にして起動し、同じ device と mode で開き直します。`mixer.configuration()` と YAML は指定した数を保ちます。`port_state` は port が実際に使う ch の数と device の停止理由を返します。
+`DeviceInput("USB microphone", expected_channels=6)` と `DeviceOutput("USB speakers", expected_channels=2)` は、音声 device が示すと見込む ch の数を宣言します。初めて mixer を作る時にその device を開けない場合、mixer は宣言した幅で起動し、録音 port を無音にして再生 port へ渡す音を捨てます。mixer は同じ device と mode で開き直します。`mixer.configuration()` と YAML は指定した数を保ちます。`port_state` は port が実際に使う ch の数と device の停止理由を返します。
 
 `AudioFormat.MONO` は 1 ch、`STEREO` は 2 ch、`MULTI_MONO` は ch ごとに独立した mono の束です。strip と bus は `layout` に形式を持ち、省略時は `MULTI_MONO` です。`StripParameters` は input_gain_db、fader_db、mute、pan、delay_ms、`BusParameters` は fader_db、mute、delay_ms を持ちます。mono / stereo の strip は PAN を持ち、-100〜100、中央 0 を受けます。multi-mono は PAN を公開しません。
 

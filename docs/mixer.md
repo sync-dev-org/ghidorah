@@ -59,8 +59,8 @@ port の `kind` が `device`、`network`、`program` の時は、`input` と `ou
 
 | 設定する場所 | 欄 |
 |---|---|
-| device の各側 | `device` または `endpoint_id`、`mode`、`sample_rate`、`sample_format`、`buffer_ms` |
-| device の input だけ | 同じ clock の録音 device の `clock_group`、見込む ch の数 `expected_channels` (1〜64) |
+| device の各側 | `device` または `endpoint_id`、`mode`、`sample_rate`、`sample_format`、`buffer_ms`、見込む ch の数 `expected_channels` (1〜64) |
+| device の input だけ | 同じ clock の録音 device の `clock_group` |
 | network の各側 | `address`、`port`、`channels`、`sample_rate`、`sample_format`、`buffer_ms`、`max_datagram_bytes` |
 | Recorder の output | `channels` (1〜64)、`directory` |
 | Player の input | `channels` (1〜64) |
@@ -75,18 +75,21 @@ device と network の各側の sample_rate の省略は mixer の rate を使�
 
 利用者は Windows の一覧と完全に一致する名前を `device` に指定するか、一覧が返す Windows の endpoint の ID を `endpoint_id` に指定します。一つの側はどちらか一つだけを受けます。同じ名前の device が複数ある時、native は設定を拒否して候補の ID を返します。開き直す時は、名前で指定した側は名前を探し直し、ID で指定した側は同じ ID だけを開きます。YAML の書き出しは指定した形式を保ちます。mixer は指定した mode で device が持つ全 ch を開きます。mode は exclusive / shared で、native の既定は exclusive です。mixer は open の失敗を受けて別の mode を試しません。
 
-録音 device に見込む ch の数は、port の `input` に任意で指定できます。
+音声 device に見込む ch の数は、port の `input` と `output` に任意で指定できます。
 
 ```yaml
 ports:
   mic:
     kind: device
     input: {device: USB microphone, mode: shared, expected_channels: 6}
+  speakers:
+    kind: device
+    output: {device: USB speakers, mode: shared, expected_channels: 2}
 ```
 
-mixer を初めて作る時に録音 device を開けなければ、mixer は `expected_channels` で指定した ch に 0 を渡し、他の経路の処理を続けます。mixer は名前と失敗の理由を log と状態に示し、同じ名前または endpoint の ID と同じ mode で開き直します。開き直した時に ch の数が違えば、mixer は録音を再開せず、指定した数と device が示した数を報告します。この device が mixer の clock なら、復帰するまで network の出口は audio block を送信しません。
+mixer を初めて作る時に音声 device を開けなければ、mixer は `expected_channels` で指定した ch 数で port を作り、他の経路の処理を続けます。mixer は止まった録音 port を無音にし、止まった再生 port に渡す音を捨てます。mixer は名前と失敗の理由を log と状態に示し、同じ名前または endpoint の ID と同じ mode で開き直します。開き直した device が別の ch 数を示す時は、port を停止状態に保ち、指定した数と device が示した数を報告します。この device が mixer の clock なら、復帰するまで network の出口は audio block を送信しません。
 
-`expected_channels` を指定しなかった録音 device や再生 device を開けない時は、mixer の作成が失敗します。初回に開けた録音 device が指定と異なる ch 数を示す時も、mixer の作成が失敗します。動作中の変更や YAML の再読み込みで必要になった device を開けない時は、mixer が変更を拒否して元の構成で動き続けます。YAML と構成の読み出しは `expected_channels` に指定した値を返します。
+`expected_channels` を指定しなかった音声 device を開けない時は、mixer の作成が失敗します。初回に開けた音声 device が指定と異なる ch 数を示す時も、mixer の作成が失敗します。動作中の変更や YAML の再読み込みで必要になった device を開けない時は、mixer が変更を拒否して元の構成で動き続けます。YAML と構成の読み出しは `expected_channels` に指定した値を返します。
 
 strip は first_channel (既定 0) と channels で連続する ch を選びます。複数の strip が同じ ch を受けても構いません。bus の output_channels の n 番目は、bus の ch n を渡す出口の ch です。出口を持たない bus は output と output_channels を省略します。ch の番号は 0 から数えます。
 
@@ -506,7 +509,7 @@ int main(void) {
 
 `ghidorah_device_input_config_init` / `ghidorah_device_output_config_init` は mode、形式、buffer の既定を埋め、device の名前は利用者が指定します。`ghidorah_channel_gain_init`、`ghidorah_clock_config_init`、`ghidorah_insert_config_init`、`ghidorah_eq_parameters_init`、`ghidorah_dynamics_parameters_init` も対応する既定を返します。利用者は、全ての bool の欄に 0 または 1 を指定します。
 
-利用者は `ghidorah_device_input_config` の `expected_channels` に見込む ch の数を書き、`has_expected_channels` を 1 にします。初期化直後の flag は 0 です。mixer の C ABI 12.0 では構造体のサイズが変わるため、C と C++ の利用側は新しい header で build し直してください。
+利用者は `ghidorah_device_input_config` と `ghidorah_device_output_config` の `expected_channels` に見込む ch の数を書き、`has_expected_channels` を 1 にします。初期化直後の flag は 0 です。mixer の C ABI 13.0 では `ghidorah_device_output_config` のサイズが変わるため、C と C++ の利用側は新しい header で build し直してください。
 
 ## C++ の header で組み立てる
 
@@ -569,7 +572,7 @@ int main() {
 }
 ```
 
-`MixerConfig` は sample_rate、clock、ports、strips、buses、sends を持ちます。port の transport は DevicePort、NetworkPort、RecorderPort、PlayerPort、GeneratorPort、ProgramPort です。device、network、ProgramPort は input と output の一方または両方、RecorderPort は output (RecorderOutput)、PlayerPort と GeneratorPort は input (PlayerInput、GeneratorInput) を持ちます。RecorderOutput は channels と directory、PlayerInput は channels を持ちます。NetworkSide は address、port、stream、has_sample_rate を持ちます。既定の NetworkSide は rate を継承し、StreamConfig を渡した constructor は明示した rate を使います。DeviceInput / DeviceOutput は device、任意の sample_rate、sample_format、buffer_ms、mode を持ちます。DeviceInput は clock_group と、任意の `expected_channels` も持ちます。
+`MixerConfig` は sample_rate、clock、ports、strips、buses、sends を持ちます。port の transport は DevicePort、NetworkPort、RecorderPort、PlayerPort、GeneratorPort、ProgramPort です。device、network、ProgramPort は input と output の一方または両方、RecorderPort は output (RecorderOutput)、PlayerPort と GeneratorPort は input (PlayerInput、GeneratorInput) を持ちます。RecorderOutput は channels と directory、PlayerInput は channels を持ちます。NetworkSide は address、port、stream、has_sample_rate を持ちます。既定の NetworkSide は rate を継承し、StreamConfig を渡した constructor は明示した rate を使います。DeviceInput / DeviceOutput は device、任意の sample_rate、sample_format、buffer_ms、mode を持ちます。どちらも任意の `expected_channels` を持ち、DeviceInput は clock_group も持ちます。
 
 `MixerConfig::from_yaml` / `from_file` と `config.to_yaml()` は資源を開かずに構成を検査します。`Mixer::from_yaml` / `from_file` と `Mixer(config)` は mixer を作り、port を開きます。`mixer.configuration()` と `mixer.to_yaml()` は受理済みの完全な構成を返します。
 
@@ -610,7 +613,7 @@ strip の parameter の順は input_gain_db、eq の帯域、dynamics の stage�
 
 利用者は C++ の `set_parameter(path, double / bool)`、Python の `set_parameter(path, value)`、C ABI の `ghidorah_mixer_set_parameter` で一つの値を変えます。C は ghidorah_parameter_value に REAL / BOOL と値を入れます。native は、未知の path、型の違い、無効な値を拒否し、設定と revision を保ちます。`update_strip` / `update_bus` は parameter 全体、`update_sends` は send 全体、`update_eq` / `update_dynamics` は指定した strip または bus の固定部品の全設定を変えます。引数は node の種類、名前、parameter で、insert 名を受けません。
 
-`ports()` は port の名前、種類、has_input、has_output の一覧です。C は `ghidorah_mixer_port_count` / `port_at` で同じ情報を読みます。`port_state(name, side)` と `ghidorah_mixer_port_state` は、port が使う channels、receive_port、device / clock_device の状態を返します。初回に開けなかった録音 device の channels は、指定した `expected_channels` です。`clock()` / `ghidorah_mixer_clock` は、選んだ clock と進んだ frame 数を返します。
+`ports()` は port の名前、種類、has_input、has_output の一覧です。C は `ghidorah_mixer_port_count` / `port_at` で同じ情報を読みます。`port_state(name, side)` と `ghidorah_mixer_port_state` は、port が使う channels、receive_port、device / clock_device の状態を返します。初回に開けなかった音声 device の channels は、指定した `expected_channels` です。`clock()` / `ghidorah_mixer_clock` は、選んだ clock と進んだ frame 数を返します。
 
 ## EQ と dynamics
 
