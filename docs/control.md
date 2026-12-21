@@ -60,8 +60,8 @@ application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 
 | GET | `/generators`、`/generators/<port>/state` | 発生器の状態の一覧、または一つの状態を読む |
 | GET / PATCH | `/generators/<port>/settings` | 発生器の設定を読み、指定した欄を変える |
 | POST | `/generators/<port>/start`、`/generators/<port>/stop` | 発生器を開始または停止し、状態を返す |
-| GET | `/calibration` | 進行中または最後の位置の測定と、位置ごとの伝わり方の有無を読む |
-| POST | `/calibration` | 設定した位置の測定を始める（例 `{"position":"tv"}`） |
+| GET | `/calibration` | 進行中または最後の測定と、位置ごとの伝わり方の有無と、plugin が保存した基準の有無を読む |
+| POST | `/calibration` | 設定した位置の測定 (例 `{"position":"tv"}`)、または基準を作る測定 (例 `{"position":"tv","kind":"reference"}`) を始める ([基準を作る測定](#基準を作る測定)) |
 | POST | `/calibration/<id>/stop` | 指定した測定の中止を求める |
 | POST | `/players/<port>/upload?filename=...` | 音の file を upload して、流す物の情報を返す |
 | GET | `/player-sources` | 宣言済みの Recorder の録音を新しい順に読む |
@@ -425,6 +425,18 @@ generator_limit_seconds: 30.0
 
 利用者は、先に行った変更が音に反映され、周囲が静かな時に測定を求めます。application は `hold_bus` を mute し、fade が終わった後の `output_bus` の全 ch が無音になるまで待ちます。発生器を始め、出口の対象 ch に音が出たことを確認してから整定を待ち、plugin の測定を始めます。発生器を開始した後に期限まで出口の音を確認できない時は、plugin の測定を始めず `failed / audio_path_failed` を返します。
 
+### 基準を作る測定
+
+録音 device が二つ以上ある時、beamforming の plugin は、相対位置が固定されたスピーカーから鳴らす試験の音を key で受けて、録音 device の間の時刻の基準を作り、state に保存します。`POST /calibration` に `{"position":"tv","kind":"reference"}` を送ると、application はこの測定を位置の測定と同じ手順で進めます。`kind` を省くか `"transfer"` にすると、位置の測定になります。どちらの測定も同じ設定の YAML を使います。
+
+- 発生器の音の種類を `white_noise` か `pink_noise` にします。application は測定ごとに発生器を新しく開始し、毎回異なる波形の試験の音を鳴らします
+- 発生器を受ける mono の strip を、スピーカーへの経路と、plugin の insert の key の両方へ送ります。plugin の insert の入力 port のうち main 以外の port は、1 ch の port 一つだけにします。application は、その port を送り先とし、発生器の strip を送り元とする key があることを確かめます
+- ほかの再生は `hold_bus` を通し、mic の bus を `hold_bus` へ送りません (上の、試験の音を `hold_bus` に戻さない決まりと同じです)。mixer の外の再生 (スピーカー自身の音など) は、利用者が測定の間止めます
+- `settle_seconds` は、`output_bus` からスピーカーを通って mic に届くまでの遅れ (実測、または導入の時に確かめた最大の値) を覆う長さにします。例えば TV の再生の経路では約 0.2 秒かかることがあります。application は出口の全 ch に音が出た後、この長さの音が出口を進んでから、plugin に基準を作る測定 (種類 23) を求めます
+- `generator_limit_seconds` は `3 * start_timeout_seconds + settle_seconds + result_timeout_seconds` より長くします。短いと結果の前に試験の音が止まり、測定は `failed / audio_path_failed` で終わって、application は `hold_bus` の mute を戻します
+
+音の種類が noise でない時と、key の配線が上の条件に合わない時は、application は試験の音を鳴らさずに `not_started / audio_path_failed` を返します。測定の後、plugin は今の入力の組分けで使える基準があるかを示し、`GET /calibration` の `reference` がその値を返します。基準を作る測定が成功すると、plugin はほかの位置の伝わり方を使えなくします。
+
 ### 測定中と後始末中の操作
 
 利用者はいつでも strip と bus の mute を個別に操作でき、発生器の停止と測定の中止もできます。合流する bus または `output_bus` が mute の時は測定を始めず、途中で mute になった時は測定をやめます。理由は `output_muted` です。application はその bus の mute を利用者が最後に指定した値に保ちます。発生器の strip、`hold_bus`、mic の入力経路の mute を変えた時も測定をやめます。同じ mute の値を再送した時は測定を続けます。
@@ -438,7 +450,7 @@ generator_limit_seconds: 30.0
 
 右の列には `PATCH /configuration`（mute だけの差分も含む）、`PUT /sends`、個別の parameter への値と表示の文字による書き込みが含まれます。測定経路の外の操作にも、同じ値の再送にも、同じ決まりが適用されます。
 
-測定中と、試行の終了か入力の診断を待つ間、application は測定に使う insert の開始（種類 19）と中止（種類 7）の path への書き込みを、parameter の一覧を読む前に拒否します。plugin に指定の位置がない時も、別の insert のために一覧を読めない時も、これらの書き込みには 409 を返します。ほかの path については、application が一覧に該当する parameter がないと確認した時に 404 を返します。
+測定中と、試行の終了か入力の診断を待つ間、application は測定に使う insert の位置の測定の開始（種類 19）、基準を作る測定の開始（種類 23）、中止（種類 7）の path への書き込みを、parameter の一覧を読む前に拒否します。plugin に指定の位置がない時も、別の insert のために一覧を読めない時も、これらの書き込みには 409 を返します。ほかの path については、application が一覧に該当する parameter がないと確認した時に 404 を返します。
 
 測定と競合した変更には、application が 409 を返します。応答の `calibration_id` は測定の ID です。`detail` はその ID と再送の手順を示します。拒否した変更は測定、mute、設定に影響しません。測定を中止するには `POST /calibration/<id>/stop` を送ります。通常の変更は `GET /calibration` で `measurement.cleanup` が true になったことを確かめ、最新の設定を読んでから送り直します。表のとおり、音が戻れば試行や診断の終了を待たずに操作できる項目もあります。
 
@@ -465,15 +477,17 @@ clock が止まった時や plugin が応答しない時は、最新の構成を
 |---|---|
 | `measurement.state` | `idle`、`running`、`succeeded`、`failed`、`not_started` |
 | `measurement.id`、`position`、`started_at` | 測定ごとに異なる ID、位置の名前、測定を始めた UTC 時刻 |
+| `measurement.kind` | `transfer` (位置の測定) か `reference` (基準を作る測定)。測定を求めた事が無い時は null |
 | `measurement.reason`、`detail` | 失敗の理由と説明。理由は `output_muted`、`not_measured`、`timeout`、`stopped`、`audio_path_failed`、`plugin_failed` |
 | `measurement.attempt` | plugin の試行番号。plugin の debug の記録にも同じ番号が入ります |
 | `measurement.unmeasured_channels` | 今回の試行で問題のあった mic の `{channel, problem}` の一覧。ch は 1 から始まり、問題は `insufficient_audio`（音が足りない）、`excluded`（測定から外れていた）、`non_finite`（有限でない値）のいずれかです |
 | `measurement.cleanup` | 音の復元と、plugin の試行と入力の診断の追跡が終わった時に true |
 | `positions.<名前>.usable_transfer` | 使える伝わり方があれば true、無ければ false、読み取れなければ null。今回失敗しても前の伝わり方が残っていれば true です |
+| `reference` | plugin が今の入力の組分けで使える保存した基準を持てば true、無ければ false、読み取れなければ null。測定を求めた事があるかによらず plugin の今の値を返します。今回の基準を作る測定が失敗しても、前の基準が使えれば true です |
 
 `usable_transfer` が null の時は、program が現在値を読み直します。読み取りの失敗は前の測定の `detail` を変えません。測定の期限を過ぎてから同じ番号の試行の失敗が分かった時も、application は `state` と `reason` を保ち、入力に問題があった ch を返します。診断が揃わない時は結果の期限まで、後始末中に初めて失敗が分かった時はその時点から最長 `cleanup_timeout_seconds` 秒だけ読み直します。application は確認済みの ch を保ち、診断を待たずに音を戻します。
 
-測定設定が無い場合、`GET /calibration` は `idle` と空の `positions` を返します。測定設定が無い時と、指定した位置が登録されていない時は、開始の求めに 422 を返します。測定中と後始末中は次の開始を 409 で拒否します。中止で未知の ID を指定すると 404 を返します。clock が止まっている間も REST は応答し、音が再び進んだ時に application が後始末を続けます。
+測定設定が無い場合、`GET /calibration` は `idle` と空の `positions` と null の `reference` を返します。測定設定が無い時と、指定した位置が登録されていない時は、開始の求めに 422 を返します。測定中と後始末中は次の開始を 409 で拒否します。中止で未知の ID を指定すると 404 を返します。clock が止まっている間も REST は応答し、音が再び進んだ時に application が後始末を続けます。
 
 application は試験の音の停止を確認したら、試行の追跡を待たずに `hold_bus` を戻します。開始の期限を過ぎてから届く試行番号も追い、今回の試行が終わると追跡を終えます。開始の parameter が 0 に戻った後の新しい読み取りでも新しい番号が無い場合、plugin が外された場合、mixer が作り直された場合も追跡を終えます。開始の parameter が 0 に戻っていて host が plugin の故障を示す場合は、中止を確認できなかったことを `detail` に書いて追跡を終えます。
 
