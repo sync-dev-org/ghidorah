@@ -277,6 +277,20 @@ strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の�
 
 専用の画面は、設定を Input (Input gain) と Expander の二つのまとまりに分けます。Expander のまとまりは Ratio を先頭に置き、Trigger (Threshold、Reference offset、Reference hold) と Response (Knee、Attack、Release、Hold) を続けます。Ratio が既定の 1 の時、expander は音を変えません。この時、画面は expander の lamp を消し、Trigger と Response の設定を暗く示し、開始の線を点線にし、Ratio を 1 より大きくすると残りの expander の設定が効く事を文で示します。利用者は、暗く示した設定も操作できます。9 個の設定は汎用の画面と同じ部品を使います。つまみは一覧で得た parameter の path に値を書き、利用者が plugin の表示の文字を double click すると、その場で文字を入力できます。設定の欄は、汎用の画面と同じく plugin の表示の文字を示します。画面が自分で示す数値 (Speaker の大きさ、expander が働き始める大きさ、mic ごとの下げている量) は、小数点以下 3 桁に丸めます。利用者が子の window を狭めると、mic の枠と設定のまとまりは折り返して並びます。
 
+### ghidorah-spatial の専用の画面
+
+遠隔の制御の application は、beamforming の CLAP の plugin ghidorah-spatial (plugin id `dev.sync.ghidorah-spatial`) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、新しい REST の口や設定を持ちません。plugin の parameter id は `種類 × 65536 + 番号` です。画面は、位置、beam、mic の数を ch の数で決め打ちせず、plugin の種類 16、32、48 の parameter にある番号から決めます。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
+
+専用の画面は、上から次の順に示します。
+
+- 上側の表示は、保存した基準 (種類 6)、部屋の雑音の共分散と最新の測定 (種類 4 と 5)、mic の ch ごとの状態 (種類 48) を示します。Measure room noise は種類 3 に 1 を書きます。mic の枠は plugin の表示の文字を示し、使っている ch の lamp を水色に点けます。計算に使える ch が無いと plugin が示す間 (種類 2)、画面は知らせを示します。
+- Positions は、一覧に置いた位置 (種類 16) を、plugin が返す優先の順 (種類 18) で上から並べます。各行は、優先の順を青い LCD に示し、扱いの Keep と Reject (種類 17)、使える伝わり方 (種類 20)、最新の測定の番号と結果 (種類 24 の plugin の表示の文字)、優先の順で計算から外している事 (種類 22) を示します。Add position は種類 16 に 1 を書き、Remove は 0 を書きます。矢印は隣の優先の順を書き、ほかの位置の順は plugin が詰め直します。Measure は種類 19 に 1 を書きます。測定が進んでいる間、Cancel measurement は、その測定の番号を種類 7 に書きます。測れなかった測定の行は、mic の入力の問題 (種類 49) のうち、番号がその測定と同じ物だけを示します。
+- Create reference… は、行の中に確かめる段を開きます。確かめる段は、新しい基準が保存した基準を替え、測れた時にほかの位置の伝わり方と部屋の雑音の共分散を使えなくする事を示します。画面は、確かめる段の Create reference を押した時だけ、種類 23 に 1 を書きます。
+- Beams は、beam k (出力の k 番目の ch) ごとに一つの枠を示し、位置を選ぶ一覧で種類 32 に書きます。plugin がその beam を出せない間、枠の LCD は暗くなり、理由 (位置が無い、位置が一覧に無い、落とす位置、使える伝わり方が無い、優先の順で外している、使える mic の ch が無い) を文で示します。
+- Channel tracking は、Disconnect and Reconnect Time (種類 1) を汎用の部品で示します。
+
+専用の画面は試験の音を鳴らさず、`/calibration` の口も使いません。画面は、位置の測定と基準を作る前にその位置で音を鳴らす事と、部屋の雑音を測る前に残す位置の音を止める事を文で示します。始める操作は mic の状態にかかわらず使えます。始められるかは plugin が決め、始められなかった時は結果を Could not start として示します。application が位置を測っている間 ([測定中と後始末中の操作](#測定中と後始末中の操作) を参照) に application が書き込みを拒否すると、画面はその行に拒否の理由を示します。利用者が子の window を狭めると、位置の行、mic の枠、beam の枠は折り返して並びます。
+
 ## Recorder の操作
 
 [Recorder と direct out の設定](mixer.md#mixer-の音を-file-に録る) は、REST の完全な JSON、PATCH と YAML に同じ意味で表れます。Recorder の port は `{"name":"ISO","kind":"recorder","output":{"channels":4,"directory":"recordings"}}`、strip は `"direct_outs":{"input":{"output":"ISO","output_channels":[0]}}` の形です。`pre_fader` と `post_mute` も同じ strip に同時に置けます。
