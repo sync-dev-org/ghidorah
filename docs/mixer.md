@@ -333,10 +333,12 @@ inserts:
     kind: clap
     path: /path/to/effect.clap
     plugin_id: com.example.effect
-    state: []
+    state: ""
 ```
 
-`state` は plugin が保存する byte 列で、YAML と REST の JSON では 0〜255 の整数の配列です。空の配列は plugin の初期設定を使います。mixer の構成の読み出しと YAML の書き出しは、その時の plugin の state を返します。native は state 拡張の無い plugin と、main の入出力の ch 数を strip / bus に合わせられない plugin を拒否します。
+`state` は plugin が保存する byte 列です。mixer は、その時の state を標準 base64（RFC 4648 §4）の一つの文字列で書き出します。YAML の文字列には引用符を付け、必要な `=` を末尾に付けます。空白と改行を含む文字列は拒否します。読み込みでは 0〜255 の整数の配列も受け付けます。空の文字列と空の配列は、どちらも plugin の初期設定を使います。v0.19.0 以前の ghidorah は整数の配列だけを読むので、その版へ渡す時は state を整数の配列に直してください。
+
+native は state 拡張の無い plugin と、main の入出力の ch 数を strip / bus に合わせられない plugin を拒否します。
 
 利用者が path を省くと、mixer は標準の CLAP directory と `CLAP_PATH` から id を探し、選んだ絶対 path を受理した構成に残します。同じ id が複数の file にあれば、mixer は候補の path とともに構成を拒否します。資源を開かない `check` と構成の parse は plugin を読み込まず、file、id、入出力の整合は mixer の生成と構成変更で検査します。
 
@@ -651,6 +653,8 @@ StatisticsReader は port と向きごとに、missing_frames / late_packets の
 `capture_missing_frames` と `capture_missing_ms` は、録音 device が渡さなかった音の長さの増分です。`total_capture_missing_frames` と `total_capture_missing_ms` は累計です。入口の buffer 以下の欠けを 0 で埋めた場合も、この統計に加わります。読み取りの期限に間に合った 0 は mixer の音として処理され、`missing_frames` は増えません。録音 device の無音状態は、device が実際に渡した音で判定します。
 
 network の入口は、宣言した ch の数、sample rate、sample の形式、block の長さと違う packet を音に使いません。C は `ghidorah_protocol_receiver_format_mismatch_statistics`、`ghidorah_mixer_port_format_mismatch_statistics` または `ghidorah_statistics_reader_format_mismatch_read` で `ghidorah_protocol_format_mismatch_stats` を得ます。既存の C の状態と統計の struct の配置は変わりません。C++ と Python は受け手の統計、port の状態、統計の読みの `format_mismatch` に同じ値を返します。`packets` は受け手の現在の履歴の累計で、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。fragment と重複は datagram ごとに数え、不正な packet は数えません。C と C++ の `received` は不一致を受けるまで 0、Python は `None` です。network の入口以外では、累計と形式の数値は 0 です。
+
+native の library は、device の停止と復帰、録音 device が渡さなかった音、入口の音の途切れ、CLAP の先行処理の失敗などの記録 (log) を、process の標準エラーに一行ずつ出します。Python の `contextlib.redirect_stderr` と `sys.stderr` の差し替えは、この出力に効きません。記録を file に残す時は、process の標準エラーを file に向けて起動します (`python -m ghidorah_control mixer.yaml 2> ghidorah.log` など)。Windows の `pythonw.exe` は標準エラーを持たないので、`python.exe` を window なしで起動し、標準エラーに file を渡します。
 
 device が停止前と違う ch の数で戻ると、その device は mixer を作り直すまで止まったままです。名前、停止前と復帰時の ch の数、作り直す必要を、状態の理由と log に示します。ch の数が元に戻っても自動で復帰させません。録音の音は 0、再生へ渡す音は捨て、他の strip と bus の音は処理し続けます。
 

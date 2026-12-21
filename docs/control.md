@@ -41,6 +41,8 @@ python -m ghidorah_control mixer.yaml --host 0.0.0.0 --port 8080 --interval-ms 1
 
 application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 ms です。interval-ms は有限の正の数を受けます。application は起動時に mixer を開始し、Ctrl-C で止めて破棄します。利用者は server を一つの process で動かし、認証を持たない application を制御を許す network の範囲で守ります。
 
+application の記録と native の library の記録は、process の標準エラーに出ます。file に残す方法は [mixer の統計と device の復帰](mixer.md#meter統計device-の復帰) にあります。
+
 ## REST の口
 
 | method | path | 操作 |
@@ -72,7 +74,11 @@ application の既定は address 127.0.0.1、port 8000、読取りの間隔 100 
 
 ### 完全な構成を読み書きする
 
-CLAP の insert は `kind: "clap"`、`plugin_id`、任意の `path` と `state` を持ちます。JSON の state は 0〜255 の整数の配列で、GET はその時の plugin state を返します。parameter の path は末尾に CLAP の parameter id を使い、一覧は `display_name` と `writable` を返します。ブラウザの + Inserts は CLAP の追加、path と id の設定、並べ替え、削除を受け、insert の子の window は表示名と書けるかどうかに従って parameter を示します。
+CLAP の insert は `kind: "clap"`、`plugin_id`、任意の `path` と `state` を持ちます。`GET /configuration` と WebSocket の構成通知は、その時の `state` を標準 base64（RFC 4648 §4）の一つの文字列で返します。state の byte 列を使うクライアントは、受け取った文字列を base64 でデコードしてください。構成をそのまま書き戻すクライアントは、文字列をそのまま送れます。
+
+`PUT /configuration` と `PATCH /configuration` は、base64 文字列と 0〜255 の整数の配列を受け付けます。base64 文字列には必要な `=` を末尾に付け、空白や改行を含めないでください。空の文字列と空の配列は、どちらも plugin の初期設定を使います。
+
+parameter の path は末尾に CLAP の parameter id を使い、一覧は `display_name` と `writable` を返します。ブラウザの + Inserts は CLAP の追加、path と id の設定、並べ替え、削除を受け、insert の子の window は表示名と書けるかどうかに従って parameter を示します。
 
 利用者は `/strips/<名前>/inserts/<名前>/gui` または `/buses/<名前>/inserts/<名前>/gui` に `PUT {"open": true}` を送り、native GUI を開きます。`false` は閉じる操作です。応答は insert の entity で、`gui_open` が開閉状態を示します。GET /parameters と WebSocket の parameters も、GUI の開閉を revision の変化として返します。GUI は server が動く Windows の desktop に insert ごとの window として開きます。GUI の拡張、埋め込み、desktop が使えない時 (Linux を含む) は 422 と理由を返します。ブラウザの insert の子の window は Open native GUI と Close native GUI、開閉状態、失敗の理由を示します。開閉状態は構成と YAML に書き出しません。
 
