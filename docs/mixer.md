@@ -68,7 +68,7 @@ port の `kind` が `device`、`network`、`program` の時は、`input` と `ou
 | program の input | `channels` (1〜64)、`sample_rate`、`buffer_ms` |
 | program の output | `channels` (1〜64)、`buffer_ms` |
 | strip | `direct_outs`、`input`、`first_channel`、`channels`、`layout`、`input_gain_db`、`fader_db`、`mute`、`pan`、`delay_ms`、`inserts`、`eq`、`dynamics` |
-| bus | `channels`、`layout`、`fader_db`、`mute`、`delay_ms`、任意の `output` と `output_channels`、`inserts`、`eq`、`dynamics` |
+| bus | `channels`、`layout`、`input_gain_db`、`fader_db`、`mute`、`delay_ms`、任意の `output` と `output_channels`、`inserts`、`eq`、`dynamics` |
 | send | `from`、`to`、`gain_db`、任意の `channels` |
 
 device と network の各側の sample_rate の省略は mixer の rate を使います。明示した 0 は無効です。sample_format は pcm16 / pcm24 / float32 で、省略時は float32 です。buffer は有限の 20〜1000 ms、既定 40 ms です。network の max_datagram_bytes の既定は 1200 です。各側の値は `defaults.<kind>.<input|output>` の値を上書きし、その指定も無ければ native の既定を使います。defaults は sample_format、buffer_ms と、device の mode または network の max_datagram_bytes を受けます。
@@ -511,7 +511,7 @@ int main(void) {
 
 `ghidorah_device_input_config_init` / `ghidorah_device_output_config_init` は mode、形式、buffer の既定を埋め、device の名前は利用者が指定します。`ghidorah_channel_gain_init`、`ghidorah_clock_config_init`、`ghidorah_insert_config_init`、`ghidorah_eq_parameters_init`、`ghidorah_dynamics_parameters_init` も対応する既定を返します。利用者は、全ての bool の欄に 0 または 1 を指定します。
 
-利用者は `ghidorah_device_input_config` と `ghidorah_device_output_config` の `expected_channels` に見込む ch の数を書き、`has_expected_channels` を 1 にします。初期化直後の flag は 0 です。mixer の C ABI 13.0 では `ghidorah_device_output_config` のサイズが変わるため、C と C++ の利用側は新しい header で build し直してください。
+利用者は `ghidorah_device_input_config` と `ghidorah_device_output_config` の `expected_channels` に見込む ch の数を書き、`has_expected_channels` を 1 にします。初期化直後の flag は 0 です。mixer の C ABI 13.0 で `ghidorah_device_output_config` のサイズが変わりました。
 
 ## C++ の header で組み立てる
 
@@ -611,7 +611,7 @@ strip と bus の entity は layout と構成の channels を返します。stri
 
 insert の entity は parent_kind、parent_name、insert_kind、枠内の order を持ちます。parameter は名前、path、REAL / BOOL の型、範囲、端を含むか、目標値、order を持ちます。path は先頭の `/` を持たず、名前を UTF-8 の一要素として percent encode 済みです。利用者は同じ親の insert を order で並べ、同じ entity の parameter を order で並べます。異なる entity の番号は直接比較しません。
 
-strip の parameter の順は input_gain_db、eq の帯域、dynamics の stage、delay_ms、fader_db、mute、PAN がある時の pan です。bus は eq、dynamics、delay_ms、fader_db、mute、send は gain_db と ch の組ごとの gain です。insert の parameter は CLAP plugin が列挙する順です。値は受理した目標値で、移っている途中の係数ではありません。
+strip の parameter の順は input_gain_db、eq の帯域、dynamics の stage、delay_ms、fader_db、mute、PAN がある時の pan です。bus は input_gain_db、eq、dynamics、delay_ms、fader_db、mute の順です。send は gain_db と ch の組ごとの gain を持ちます。insert の parameter は CLAP plugin が列挙する順です。値は受理した目標値で、移っている途中の係数ではありません。
 
 利用者は C++ の `set_parameter(path, double / bool)`、Python の `set_parameter(path, value)`、C ABI の `ghidorah_mixer_set_parameter` で一つの値を変えます。C は ghidorah_parameter_value に REAL / BOOL と値を入れます。native は、未知の path、型の違い、無効な値を拒否し、設定と revision を保ちます。`update_strip` / `update_bus` は parameter 全体、`update_sends` は send 全体、`update_eq` / `update_dynamics` は指定した strip または bus の固定部品の全設定を変えます。引数は node の種類、名前、parameter で、insert 名を受けません。
 
@@ -621,7 +621,9 @@ strip の parameter の順は input_gain_db、eq の帯域、dynamics の stage�
 
 YAML と REST の JSON は、strip と bus の `eq` と `dynamics` に設定を書きます。省略時は全帯域と全 stage が off です。insert の枠は CLAP だけを受け付け、内蔵処理を枠に置く構成は固定欄を示して拒否します。C ABI の `ghidorah_strip_config` と `ghidorah_bus_config` の同名の pointer は NULL なら省略、非 NULL なら既存の parameter struct の `has_*` で指定した欄を渡します。C++ と Python は同名の optional の欄を持ちます。
 
-strip の処理順は、ch の選択、input gain、strip meter、CLAP の insert、EQ、dynamics、delay、fader、mute、PAN、send です。bus の処理順は、send の足し合わせ、CLAP の insert、EQ、dynamics、delay、fader、mute、bus meter、出口と send です。各 node は EQ、dynamics、delay、fader、mute を一つずつ決まった位置に持ち、bus は input gain を持ちません。
+strip の処理順は、ch の選択、input gain、strip meter、CLAP の insert、EQ、dynamics、delay、fader、mute、PAN、send です。bus の処理順は、send の足し合わせ、input gain、CLAP の insert、EQ、dynamics、delay、fader、mute、bus meter、出口と send です。strip と bus の `input_gain_db` は既定で 0 dB です。動いている間の変更は音を止めずに短い時間で移ります。
+
+C ABI 14.0 の `ghidorah_bus_parameters` は `input_gain_db` と `has_input_gain_db` を持ちます。C と C++ の利用側は 14.0 の header で build し直してください。差分の merge でこの欄を省くと今の利得を保ち、reset で指定すると 0 dB に戻ります。
 
 insert の列は kind と任意の name を持ちます。名前を省くと、native は clap の種類の名前を使い、同じ種類の二つ目から -2、-3 と番号を付けます。native は明示名を先に確保し、重なる番号を飛ばします。各 strip / bus の枠は独立して名前を決めます。
 

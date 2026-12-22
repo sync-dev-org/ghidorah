@@ -168,7 +168,7 @@ with gd.Mixer(recalled) as mixer:
 
 `DeviceInput("USB microphone", expected_channels=6)` と `DeviceOutput("USB speakers", expected_channels=2)` は、音声 device が示すと見込む ch の数を宣言します。初めて mixer を作る時にその device を開けない場合、mixer は宣言した幅で起動し、録音 port を無音にして再生 port へ渡す音を捨てます。mixer は同じ device と mode で開き直します。`mixer.configuration()` と YAML は指定した数を保ちます。`port_state` は port が実際に使う ch の数と device の停止理由を返します。
 
-`AudioFormat.MONO` は 1 ch、`STEREO` は 2 ch、`MULTI_MONO` は ch ごとに独立した mono の束です。strip と bus は `layout` に形式を持ち、省略時は `MULTI_MONO` です。`StripParameters` は input_gain_db、fader_db、mute、pan、delay_ms、`BusParameters` は fader_db、mute、delay_ms を持ちます。mono / stereo の strip は PAN を持ち、-100〜100、中央 0 を受けます。multi-mono は PAN を公開しません。
+`AudioFormat.MONO` は 1 ch、`STEREO` は 2 ch、`MULTI_MONO` は ch ごとに独立した mono の束です。strip と bus は `layout` に形式を持ち、省略時は `MULTI_MONO` です。`StripParameters` は input_gain_db、fader_db、mute、pan、delay_ms、`BusParameters` は fader_db、mute、delay_ms、input_gain_db を持ちます。bus の `input_gain_db` は既定で 0 dB です。mono / stereo の strip は PAN を持ち、-100〜100、中央 0 を受けます。multi-mono は PAN を公開しません。
 
 `Insert("clap", clap=settings)` は名前を省いた CLAP の insert を作り、native は `clap`、`clap-2` のように処理順と明示名から名前を決めます。strip と bus の `eq` と `dynamics` は固定部品を表し、`None` なら省略です。`EqParameters()` と `DynamicsParameters()` の書かない parameter は `None` です。native は完全な構成で mixer の rate に合う既定を使います。`EqParameters(rate)` は、全設定を渡す既存の `update_eq` に使う rate の既定を内部に用意します。[mixer の説明](mixer.md#eq-と-dynamics) は、処理順と数値の範囲を説明します。
 
