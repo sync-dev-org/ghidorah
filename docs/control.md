@@ -246,7 +246,7 @@ WebSocket の statistics は同じ階層に、その接続の native reader の 
 
 REST と WebSocket は各 port の向きの統計に `format_mismatch` を返します。`packets` は宣言と違う形式の datagram の累計、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format` (`pcm16`、`pcm24`、`float32`)、`block_frames` を持ちます。不一致を受けるまでは `received` は `null`、network の入口以外では両形式が `null` です。正しい形式の音が来ても履歴は残り、受け手を作り直すと累計は 0 になります。ブラウザの統計の子の window は累計と両方の形式を並べて示します。
 
-REST と WebSocket の `inserts` は、`/buses/main/inserts/effect` のような insert の path をキーにします。`total_queue_full_blocks` は先行の queue に出せなかった block の累計、`total_deadline_missed_blocks` は出した block の結果が期限に間に合わなかった回数の累計です。REST の利用側は同じ insert が動き続けている間、二回の累計の差で増分を求められます。insert を作り直すと累計は 0 から始まります。WebSocket は接続ごとの増分を `queue_full_blocks` と `deadline_missed_blocks` に出します。
+REST と WebSocket の `inserts` は、`/buses/main/inserts/effect` のような insert の path をキーにします。`total_queue_full_blocks` は先行の queue に出せなかった block の累計、`total_deadline_missed_blocks` は出した block の結果が期限に間に合わなかった回数の累計、`total_process_error_blocks` は plugin が音の処理で `CLAP_PROCESS_ERROR` を返した block の累計です。処理の失敗は `ahead_blocks` が 0 の時も数えます。plugin の restart では累計を保ち、insert を作り直すと 0 から始まります。REST の利用側は同じ insert が動き続けている間、二回の累計の差で増分を求められます。WebSocket は接続ごとの増分を `queue_full_blocks`、`deadline_missed_blocks`、`process_error_blocks` に出します。失敗の log は mixer が書きます。[CLAP の insert と先行処理](mixer.md#clap-insert)
 
 device が停止前と違う ch の数で戻ると、`device.unavailable` は `true` のままで、`device.reason` が前と後の ch の数と mixer を作り直す必要を示します。ch の数が元に戻っても、mixer を作り直すまで復帰しません。
 

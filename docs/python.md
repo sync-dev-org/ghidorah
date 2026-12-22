@@ -170,11 +170,11 @@ with gd.Mixer(recalled) as mixer:
 
 `AudioFormat.MONO` は 1 ch、`STEREO` は 2 ch、`MULTI_MONO` は ch ごとに独立した mono の束です。strip と bus は `layout` に形式を持ち、省略時は `MULTI_MONO` です。`StripParameters` は input_gain_db、fader_db、mute、pan、delay_ms、`BusParameters` は fader_db、mute、delay_ms、input_gain_db を持ちます。bus の `input_gain_db` は既定で 0 dB です。mono / stereo の strip は PAN を持ち、-100〜100、中央 0 を受けます。multi-mono は PAN を公開しません。
 
-`Insert("clap", clap=settings)` は名前を省いた CLAP の insert を作り、native は `clap`、`clap-2` のように処理順と明示名から名前を決めます。strip と bus の `eq` と `dynamics` は固定部品を表し、`None` なら省略です。`EqParameters()` と `DynamicsParameters()` の書かない parameter は `None` です。native は完全な構成で mixer の rate に合う既定を使います。`EqParameters(rate)` は、全設定を渡す既存の `update_eq` に使う rate の既定を内部に用意します。[mixer の説明](mixer.md#eq-と-dynamics) は、処理順と数値の範囲を説明します。
+`Insert("clap", clap=settings)` は名前を省いた CLAP の insert を作り、native は `clap`、`clap-2` のように処理順と明示名から名前を決めます。strip と bus の `eq` と `dynamics` は固定部品を表し、`None` なら省略です。`EqParameters()` と `DynamicsParameters()` の書かない parameter は `None` です。native は完全な構成で mixer の rate に合う既定を使います。`EqParameters(rate)` は、全設定を渡す既存の `update_eq` に使う rate の既定を内部に用意します。[mixer の説明](mixer.md#eq-dynamics) は、処理順と数値の範囲を説明します。
 
 ## 構成の差分を一括で渡す
 
-利用者は `gd.Insert("clap", clap=gd.ClapSettings(path="/path/to/effect.clap", plugin_id="com.example.effect", state=b""))` で CLAP の insert を組み立てます。`state=None` は省略、`state=b""` は初期設定を使う明示値です。完全な構成の読み出しは現在の plugin state を `bytes` で返します。[CLAP の説明](mixer.md#clap-の-insert) は、id の探索と state の扱いを説明します。
+利用者は `gd.Insert("clap", clap=gd.ClapSettings(path="/path/to/effect.clap", plugin_id="com.example.effect", state=b""))` で CLAP の insert を組み立てます。`state=None` は省略、`state=b""` は初期設定を使う明示値です。完全な構成の読み出しは現在の plugin state を `bytes` で返します。[CLAP の説明](mixer.md#clap-insert) は、id の探索と state の扱いを説明します。
 
 `ConfigurationOperation` の kind は `OperationKind.MERGE`、`RESET`、`REMOVE`、`ORDER` です。merge と reset は `MixerConfig` を渡します。`None` は未指定で、削除と reset はそれぞれの操作で指定します。false、0、空 list は未指定と異なります。次の program は四つの操作を一括で渡し、固定 EQ の値を変え、fader を既定に戻し、send を外して strip の順を指定します。
 
@@ -249,7 +249,7 @@ CLAP の parameter は `name` と path に十進文字列の parameter id を使
 
 `ClapSettings(ahead_blocks=N)` は 0〜250 の整数を受け、既定の 0 では同期して処理します。1 以上では別の thread が処理し、N block の遅延が加わります。`ahead_blocks=None` は差分での省略、0 は明示値です。一覧の insert は `ahead_blocks` と N を含む `latency_frames` を返します。OS や音声 device を clock にした mixer で実 block の処理が続く間、先行処理の worker は、変更を受け付けた後に取り込む最初の実 block の先頭で、その時点の最新の parameter の値を plugin に渡します。同じ clock の同期処理中は次の block で反映します。
 
-`clock: program` で active な CLAP plugin が `CLAP_PARAM_REQUIRES_PROCESS` を示す場合、mixer は、その insert が次の `process_program()` で処理する最初の block の先頭で、最後に受け付けた値を渡します。停止や restart で先に plugin が inactive になった場合は、その時に値を渡します。処理を要しない parameter は、呼び出しのない間も `check()` で渡します。
+`clock: program` を選んだ時に mixer が parameter を plugin へ渡す時期は、[program を clock にする](mixer.md#program-clock) を参照してください。
 
 insert の設定を引き継いで mixer を作り直す場合、新しい instance は、mixer が作り直しの準備で取得した plugin の state を使います。その後に古い instance が受け取った値は、新しい instance に引き継がれません。処理待ちの値を残すには、`configuration()` や `to_yaml()` で保存する前、または作り直しを伴う変更を適用する前に、`process_program()` でその insert に 1 block 処理させてください。
 
@@ -269,9 +269,9 @@ CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成
 
 利用者は `mixer.statistics_reader()` を読み手ごとに作り、`reader.read(name, side)` を選んだ間隔で呼びます。missing_frames / late_packets はその読み手の前の読みからの増分、total_missing_frames / total_late_packets は累計です。jitter_margin_ms は揺れを吸収できる幅、device / clock_device は停止の状態と理由です。各累計は現在の counter の履歴の値で、port の資源や入力の read view の live の交代でも 0 から始まります。reader は各 counter の履歴を識別して交代した counter だけを 0 を基準に読み、保った履歴の前回値を保ちます。古い履歴の未読の値は繰り越しません。reader は作り直しと stop 後の start にも対応し、別の読み手の値を消費しません。
 
-録音 device が渡さなかった音の量は `capture_missing_frames` と `capture_missing_ms` が増分を、`total_capture_missing_frames` と `total_capture_missing_ms` が累計を返します。入口の buffer 以下の欠けは、mixer が同じ長さの 0 で埋めて後続の録音位置を保ちます。[mixer の統計と device の復帰](mixer.md#meter統計device-の復帰)
+録音 device が渡さなかった音の量は `capture_missing_frames` と `capture_missing_ms` が増分を、`total_capture_missing_frames` と `total_capture_missing_ms` が累計を返します。入口の buffer 以下の欠けは、mixer が同じ長さの 0 で埋めて後続の録音位置を保ちます。[mixer の統計と device の復帰](mixer.md#meterdevice)
 
-`reader.read_insert(NodeKind.STRIP, "voice", "effect")` は CLAP insert の `InsertStatistics` を返します。bus の場合は `NodeKind.BUS` を指定します。`queue_full_blocks` は先行処理へ出せなかった block、`deadline_missed_blocks` は出した block の結果が期限に間に合わなかった回数の、読み手ごとの増分です。`total_queue_full_blocks` と `total_deadline_missed_blocks` は現在の insert の累計です。[CLAP の insert と先行処理](mixer.md#clap-の-insert)
+`reader.read_insert(NodeKind.STRIP, "voice", "effect")` は CLAP insert の `InsertStatistics` を返します。bus の場合は `NodeKind.BUS` を指定します。`queue_full_blocks` は先行処理へ出せなかった block、`deadline_missed_blocks` は出した block の結果が期限に間に合わなかった block、`process_error_blocks` は plugin が音の処理で `CLAP_PROCESS_ERROR` を返した block の、読み手ごとの増分です。`total_queue_full_blocks`、`total_deadline_missed_blocks`、`total_process_error_blocks` は現在の insert の累計です。処理の失敗は `ahead_blocks` が 0 の時も数えます。mixer は失敗の件数と発生時刻を insert ごとにまとめて log に出します。[CLAP の insert と先行処理](mixer.md#clap-insert)
 
 network の入口は `mixer.port_state(name, side).format_mismatch` と `reader.read(name, side).format_mismatch` に、受け手と同じ不一致の累計と形式を返します。network の入口以外は `packets=0`、`expected=None`、`received=None` です。device の ch の数が停止前と違って戻った時は、その device を mixer を作り直すまで復帰させず、名前、前と後の ch の数と作り直す必要を `device.reason` と log に示します。
 
@@ -279,13 +279,13 @@ network の入口は `mixer.port_state(name, side).format_mismatch` と `reader.
 
 `start` は開始、`stop` は停止、`close` は破棄です。`with Mixer(...)` は開始し、終了時に破棄します。利用者は一つの mixer の controller の操作を直列に行います。独立した reader は音の処理と並行して読めます。構成、snapshot、取得した測定値は所有するコピーですが、statistics reader は mixer の破棄後に読むと理由付きで拒否します。
 
-`StripParameters(delay_ms=12.5)` と `BusParameters(delay_ms=12.5)` は、node の全ての ch を同じ時間だけ遅らせます。単位は ms、範囲は 0〜3000、完全な構成での既定は 0 です。`None` は差分での省略を表します。利用者は `mixer.set_parameter("strips/voice/delay_ms", 12.5)` で動作中に変更でき、一覧と変化の知らせ、完全な構成、YAML は同じ値を返します。[内蔵の delay](mixer.md#内蔵の-delay) は処理順と変更時の音を説明します。
+`StripParameters(delay_ms=12.5)` と `BusParameters(delay_ms=12.5)` は、node の全ての ch を同じ時間だけ遅らせます。単位は ms、範囲は 0〜3000、完全な構成での既定は 0 です。`None` は差分での省略を表します。利用者は `mixer.set_parameter("strips/voice/delay_ms", 12.5)` で動作中に変更でき、一覧と変化の知らせ、完全な構成、YAML は同じ値を返します。[内蔵の delay](mixer.md#delay) は処理順と変更時の音を説明します。
 
 ## program の port
 
 `gd.Port("app", gd.PortKind.PROGRAM, input=gd.ProgramInput(channels=2, sample_rate=16000, buffer_ms=40), output=gd.ProgramOutput(channels=2, buffer_ms=40))` で宣言できます。この port を構成の `ports` に追加し、strip と bus で使う方向を配線します。出力は mixer の sample rate を使います。
 
-次の例では [mixer の設定例](mixer.md#program-の-port) を `program-port.yaml` に保存し、OS の clock で 16 kHz の mixer を動かします。program は 2 ch の音を書き、処理済みの音を一度に 64 frame ずつ読みます。入口の rate の変換が始まるまで、mixer はその入口の音を 0 として処理します。
+次の例では [mixer の設定例](mixer.md#program-port) を `program-port.yaml` に保存し、OS の clock で 16 kHz の mixer を動かします。program は 2 ch の音を書き、処理済みの音を一度に 64 frame ずつ読みます。入口の rate の変換が始まるまで、mixer はその入口の音を 0 として処理します。
 
 ```python
 from array import array
@@ -320,9 +320,37 @@ with gd.Mixer.from_file("program-port.yaml") as mixer:
 
 mixer の停止、port の削除や宣言の変更、mixer の作り直しが起きると、待っていた `read_program` は配列を変えずに理由付きの `RuntimeError` を送出します。停止後の読み書きも `RuntimeError` を送出し、外した port の方向を指定した場合は `ValueError` を送出します。同じ名前で置き直した時や mixer を作り直した時は、次の読み書きから新しい port を使います。
 
+### program を clock にする
+
+[program を clock にする構成](mixer.md#program-clock) で mixer を start してから、`mixer.process_program(frames, inputs, outputs)` を呼びます。`frames` は 1 block の整数倍です。`inputs` と `outputs` は port 名から配列を引く `dict` で、それぞれ宣言した入力、出力を全て渡します。配列は port の ch 数に合う `(frames, channels)` の形の C 連続の float32 です。出力の配列は書き込み可能で、他の配列と領域を重ねずに用意します。
+
+mixer は呼び出し元の thread で音を処理し、出力の配列に書いて `None` を返します。Python の binding は処理中に GIL を外します。呼び手は一度に一つの thread から呼びます。frame 数、port、配列の指定が条件を外れた時は、`TypeError` または `ValueError` を送出し、音の位置と出力の配列を保ちます。mixer を start する前や stop した後に呼ぶと `RuntimeError` を送出します。
+
+次の例は、リンク先の YAML を `program-clock.yaml` に保存して使います。`with` で mixer を start し、2 block 分の音を通します。この構成では左右の ch に渡した値がそのまま出力に出ます。
+
+```python
+from array import array
+
+import ghidorah as gd
+
+channels = 2
+frames = 2 * 64
+source = array("f", [0.25, -0.125]) * frames
+destination = array("f", [0.0]) * (frames * channels)
+incoming = memoryview(source).cast("B").cast("f", shape=(frames, channels))
+outgoing = memoryview(destination).cast("B").cast("f", shape=(frames, channels))
+
+with gd.Mixer.from_file("program-clock.yaml") as mixer:
+    mixer.process_program(frames, {"app": incoming}, {"app": outgoing})
+    assert mixer.clock().frames == frames
+
+assert all(abs(actual - expected) < 1e-6 for actual, expected in zip(destination, source))
+print(list(destination[:channels]))  # [0.25, -0.125]
+```
+
 ## Recorder の操作
 
-[Recorder の設定例](mixer.md#mixer-の音を-file-に録る) のように宣言した mixer を動かし、`start_recorder(port, name="", pre_roll_ms=0)` で録り始めます。
+[Recorder の設定例](mixer.md#mixer-file) のように宣言した mixer を動かし、`start_recorder(port, name="", pre_roll_ms=0)` で録り始めます。
 
 ```python
 start = mixer.start_recorder("ISO", "take-01", pre_roll_ms=100)
@@ -354,7 +382,7 @@ print(stop.takes[0].name, stop.frame)
 
 ## Player の操作
 
-利用者は `gd.Port("take", gd.PortKind.PLAYER, input=gd.PlayerInput(channels=2))` で Player を宣言します。[YAML の設定例](mixer.md#file-を-mixer-の入口として流す) と同じ構成です。mixer を始めてから、Recorder の録音の folder または一つの音の file を指定します。
+利用者は `gd.Port("take", gd.PortKind.PLAYER, input=gd.PlayerInput(channels=2))` で Player を宣言します。[YAML の設定例](mixer.md#file-mixer) と同じ構成です。mixer を始めてから、Recorder の録音の folder または一つの音の file を指定します。
 
 ```python
 mixer.start()
@@ -370,7 +398,7 @@ mixer.start_players([gd.PlayerStart("take", "music.wav", loop=True)])
 
 ## 試験の音の発生器
 
-`gd.Port("tone", gd.PortKind.GENERATOR, input=gd.GeneratorInput(...))` で 1 ch の発生器を宣言します。構成の strip で `tone` の ch 0 を受け、send を通して bus へ送ります。設定の範囲と既定値は [mixer の設定例](mixer.md#試験の音を-mixer-の経路に流す) を参照してください。
+`gd.Port("tone", gd.PortKind.GENERATOR, input=gd.GeneratorInput(...))` で 1 ch の発生器を宣言します。構成の strip で `tone` の ch 0 を受け、send を通して bus へ送ります。設定の範囲と既定値は [mixer の設定例](mixer.md#mixer) を参照してください。
 
 ```python
 port = gd.Port(
