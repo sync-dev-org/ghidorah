@@ -702,7 +702,7 @@ device が停止前と違う ch の数で戻ると、その device は mixer を
 
 利用者は statistics の読みを controller の操作と直列にし、独立した level reader は音と並行して読めます。mixer の破棄後の statistics の読みは理由付きで拒否されます。利用者が取得済みの構成、snapshot、測定値は、その後も自分の値を保ちます。
 
-mixer は、異なる公称 rate と clock の外の音との間で sample rate と clock のずれを一緒に変換します。buffer は、補間が先読みした後に残る未読量の時間平均の目標です。mixer は、届かなかった音の位置を 0 として時刻を保ち、後から届いた音で差し替えません。network の受け手は、buffer より長く有効な packet が来なかった時、次の stream を送り手の address と port を問わず受け直します。
+mixer は、異なる公称 rate と clock の外の音との間で sample rate と clock のずれを一緒に変換します。buffer は、補間が先読みした後に残る未読量の時間平均の目標です。mixer は、届かなかった音の位置を 0 として時刻を保ち、後から届いた音で差し替えません。network の受け手は、受信中の stream から buffer より長く packet が来なかった時、次の stream を送り手の address と port を問わず受け直します。受信中の stream の packet が届き続けても、音として受け付けられない状態が `buffer_ms` より長く続いた時は、次の新しい packet から同じ stream を受け直し、その音を buffer の長さの遅延になる位置へ置きます。受け直すまでの欠けは 0 で埋め、出力時刻を保ちます。受け直した後も clock のずれが変わり続ける間や、mixer が入力の読み位置を置き直した後は、実際の出力の遅延が buffer の長さと異なることがあります。sample rate の変換は、その後の遅延や、早着で増えた音の量を buffer の長さへ近づけます。
 
 device が止まっても mixer は他の音を続け、止まった入力は無音、出力は捨て読みとして扱います。mixer は同じ名前と mode の device の復帰を試み、clock の device が止まった間は network の出口へ送りません。device の全 ch 数が変わった時は復帰を待ち、異なる数を使うには構成から mixer を作り直します。
 

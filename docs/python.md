@@ -30,6 +30,8 @@ print(gd.version())
 
 利用者は、同じ時刻の全 ch の sample を順に並べた float の list を `write` に渡します。`read` は同じ並びで 1 block を返します。上の例は 1152 個の sample を送り、1 回の読みで 384 個を受けます。受け手は、buffer と補間に必要な音が溜まるまで 0 を返し、clock のずれを sample rate の変換で吸収します。受けた値と block の境界は、変換のために送った値と完全には一致しません。
 
+受信中の stream の packet が届き続けても、音として受け付けられない状態が `buffer_ms` より長く続いた時は、次の新しい packet から同じ stream を受け直します。受け手は受け直した音を buffer の長さの遅延になる位置へ置き、それまでの欠けは 0 で埋めて読み出し時刻を保ちます。clock のずれが変わり続ける間や、mixer が入力の読み位置を置き直した後は、実際の出力の遅延が buffer の長さと異なることがあります。sample rate の変換は、その後の遅延や、早着で増えた音の量を buffer の長さへ近づけます。
+
 受け手の `statistics()` は `received_packets`、`missing_packets`、`late_packets`、`sender_sample_rate` を返します。`missing_packets` は確定した欠けた fragment 数、`late_packets` は読み終えた位置や保持範囲の外へ届いて捨てた packet 数です。送り手の `ping(timeout_ms)` は往復の時間を ms で返します。`with` は送り手と受け手を終了時に閉じます。
 
 `read(timeout_ms)` が時間切れになった時は、組み込みの `TimeoutError` を継承する `gd.TimeoutError` が発生します。`gd.version()` は library と package の version を返します。
