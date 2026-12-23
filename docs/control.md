@@ -262,7 +262,7 @@ CLAP の plugin が main 以外の入力 (sidechain) を持つ時、insert の�
 
 External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受けます。Edit port は実際の受信番号を示し、device の ch 数を Observed channels と表示します。停止中の録音 device の ch 数は Port channels と表示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
 
-ブラウザは完全な構成を読んで編集した値を PUT します。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示し、利用者が許した時に true で再送します。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
+ブラウザは完全な構成を読んで編集した値を PUT します。strip、bus、insert、send、port、mixer の設定を編集する window では、Apply の時に今の構成を読み直し、編集する欄が window を開いた後に変わった場合や対象が無くなった場合は、書き込まずに理由を示します。欄が変わった場合は window を開き直して今の値から編集できます。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示します。利用者が許した時は今の構成を読み直し、編集する欄を再び比較して、受け付けられる場合は今の構成に編集を当て直した値を true で送ります。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
 
 各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と device の停止の理由を子の window に示します。停止中の列は Device stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
 
