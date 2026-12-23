@@ -256,6 +256,8 @@ device が停止前と違う ch の数で戻ると、`device.unavailable` は `t
 
 利用者は Add strip / Add bus で空の状態から列を足し、Edit で ch、layout、strip の入口と範囲を変えます。Remove は列とそれを指す send を一度に外します。+ Inserts は列から子の window を開き、名前を省いた insert の追加、編集、並べ替え、削除を受けます。列は CLAP の insert、EQ、dynamics、Delay の key をこの順に示します。EQ と dynamics の key は、各帯域と stage の parameter を子の window に処理順に示します。
 
+CLAP の plugin が main 以外の入力 (sidechain) を持つ時、insert の子の window は Sidechain inputs に、その入力を一つずつ示します ([sidechain の入力をつなぐ](#sidechain-の入力をつなぐ) を参照)。
+
 各列の + Send は送り先の bus と既定または明示的な ch の組を選びます。send の子の window は値と meter を示し、Edit send から接続と ch の組を編集できます。bus の出口の行は、出口の選択、ch の割り当て、取り外しと、超過数の表示の window を開きます。点灯した send / output の lamp は、接続や割り当てがある事を示します。
 
 External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受けます。Edit port は実際の受信番号を示し、device の ch 数を Observed channels と表示します。停止中の録音 device の ch 数は Port channels と表示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
@@ -270,13 +272,33 @@ strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の�
 
 ブラウザの各列は dynamics の後に Delay の button を持ち、子の window で時間を変えます。利用者は knob を操作するか、ms の表示を double click して同じ ms の値を入力します。表示は小数点以下 3 桁に丸め、読み書きする値の精度は保ちます。
 
+### sidechain の入力をつなぐ
+
+sidechain の入力は、plugin が処理する音とは別に、参考に聞くための音の入力です。たとえばエコー除去の plugin は、mic の音を処理し、speaker へ出す音を sidechain の入力で聞いて、mic に回り込んだ speaker の音を見分けます。画面の sidechain の入力は、構成の insert の `keys` に当たります。
+
+CLAP の plugin の insert の子の window は、上側の Sidechain inputs に、plugin が持つ sidechain の入力を一行ずつ示します。plugin ごとの専用の画面も、その上に同じ表示を持ちます。sidechain の入力を持たない plugin の window には、この表示がありません。
+
+- 各行は、plugin が付けた入力の名前、ch の数、送り元の strip または bus を示します。つないだ入力は lamp と青い LCD が点きます
+- つないでいない入力は、lamp と LCD が消え、LCD に Not connected と示します。故障の表示ではありません
+- Delay は、送り元の音が plugin に届くまでに mixer が入れる遅れです。通常は 0 frames で、送り元の接続が処理の輪を作る時だけ 1 block 分になります
+- 別の program が REST で送り元を変えた時も、開いている window の表示が追います
+
+エコー除去の plugin を mic の bus `mics` に置き、speaker へ出す音を bus `tv` に集めている時は、次の順でつなぎます。
+
+1. `mics` の列の CLAP の button を押し、plugin の window を開きます
+2. Sidechain inputs の入力 (ghidorah-aec では Reference) の行で Choose source を押します。既につないだ入力の button は Change source です
+3. insert の並びを編集する window が開き、その入力の Source の欄が選ばれています。`bus tv` を選びます
+4. Apply を押します
+
+送り元には、speaker から鳴る音をすべて足し合わせた bus を選んでください。一部の音だけを渡すと、plugin は残りの音の echo を見分けられません。ghidorah-aec の sidechain の入力は mono なので、`tv` は 1 ch にします。接続を外す時は、同じ window の Sidechain inputs で Remove を押し、Apply を押します。
+
 ### ghidorah-aec の専用の画面
 
 遠隔の制御の application は、エコー除去の CLAP の plugin ghidorah-aec (plugin id `dev.sync.ghidorah-aec`、v0.2.0 以降) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、新しい REST の口や設定を持ちません。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
 
 専用の画面の上側の表示は、次の二つを示します。
 
-- Speaker は、plugin の Reference level (`0x10000`) を −120〜0 dBFS の目盛りに示します。Reference level は、key の入力に届いた speaker の音の RMS です。目盛りの上の線は、expander が働き始める大きさ (Threshold − Reference offset、既定では −42 dBFS) を示します。Ratio が 1 より大きい間、画面はその線より大きい範囲に斜線を引きます。
+- Speaker は、plugin の Reference level (`0x10000`) を −120〜0 dBFS の目盛りに示します。Reference level は、sidechain の入力に届いた speaker の音の RMS です。目盛りの上の線は、expander が働き始める大きさ (Threshold − Reference offset、既定では −42 dBFS) を示します。Ratio が 1 より大きい間、画面はその線より大きい範囲に斜線を引きます。
 - Mics は、plugin の `0x20000 + j` と `0x30000 + j` の parameter にある mic の番号 j ごとに一つの枠を示します。画面は、枠の数を ch の数で決め打ちせず、plugin の一覧から決めます。各枠の lamp は、plugin が speaker から mic までの遅れを確かめた後に点きます。消えた lamp は、echo が残っている事を意味しません。各枠の琥珀色の bar は、expander が音を下げている量を、0 dB から下へ伸びる 0〜48 dB の目盛りで示し、bar の下に数値を示します。見出しは、遅れを確かめた mic の数を示します。
 
 専用の画面は、入力と出力の大きさの差を示しません。その差は話者の声と部屋の雑音を含み、利用者が echo の減った量と読み違えるためです。

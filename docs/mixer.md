@@ -400,6 +400,35 @@ C ABI の `ghidorah_insert_config.clap` は `ghidorah_clap_settings` を指し�
 
 `ghidorah_parameter_snapshot_accepts_text(snapshot, index, &out)` は、同じ snapshot の行の `value_text` を plugin が変換できた時に `out=1`、それ以外では `out=0` を返します。この追加関数は既存の `ghidorah_parameter_info` の配置を変えません。一覧は変換結果を捨て、値を書きません。callback、表示の文字、またはその文字の変換が無い時と、組み込みの parameter、削除された行では 0 です。C++ の `ParameterInfo.accepts_text` は同じ属性を返します。書けるかどうかは `writable` で別に確かめます。属性の変更は既存の parameter の revision に反映されます。
 
+### sidechain の入力に別の音をつなぐ
+
+plugin は、処理する音を受ける main の入力とは別に、参考に聞くための音の入力を持てます。この入力を sidechain の入力と呼びます。たとえばエコー除去の plugin は、mic の音を main の入力で受け、speaker へ出す音を sidechain の入力で聞いて、mic に回り込んだ speaker の音を見分けます。sidechain の入力の数、名前、ch の数は plugin が決めます。sidechain の入力を持たない plugin もあります。
+
+利用者は insert の `keys` に、sidechain の入力ごとに、送り元の strip または bus と、plugin の入力 port の id を書きます。
+
+```yaml
+buses:
+  tv: {channels: 1, output: speaker, output_channels: [0]}
+  mics:
+    channels: 4
+    inserts:
+      - name: aec
+        kind: clap
+        plugin_id: dev.sync.ghidorah-aec
+        keys:
+          - {from: {bus: tv}, port_id: 1}
+```
+
+この例の `speaker` は、speaker の device へ出す port の名前です。`mics` に集めた 4 ch の mic の音が main の入力に入り、speaker へ出す `tv` の音が sidechain の入力に入ります。エコー除去では、speaker から実際に鳴る音をすべて足し合わせた bus を送り元に選んでください。一部の音だけを渡すと、plugin は残りの音の echo を見分けられません。ghidorah-aec の sidechain の入力は mono なので、`tv` も 1 ch にします。
+
+- `from` は `strip` か `bus` のどちらか一つを持ちます。送り元の音は、送り元の send と同じ位置から取り出します。送り元の音の行き先は変わりません
+- `port_id` は plugin が決めた入力 port の id です。一覧の insert の `audio_inputs` は、main 以外の入力の id、名前、ch の数を返します。一つの入力につなげる送り元は一つです
+- sidechain の入力の ch の数は、送り元の ch の数に合わせます。plugin が合わせられない時と、plugin に無い id を指定した時、mixer は構成を拒否して理由を返します
+- `keys` に書かない入力は、つないでいない状態です。mixer は plugin を通常どおり動かし、その入力に無音を渡します
+- 送り元の接続が処理の輪を作る時 (plugin を置いた bus 自身を送り元にするなど)、mixer はその接続に 1 block の遅れを入れます。一覧の insert の `keys` は、接続ごとの遅れを `delay_frames` で返します
+
+遠隔の制御の application の画面は、この接続を Sidechain inputs として示します。画面の sidechain の入力は、構成の `keys` に当たります。
+
 ### plugin から入力の ch ごとに録音元を読む
 
 strip と bus の insert に置いた plugin は、ghidorah の CLAP の host の拡張を使って、main 入力の各 ch がどの録音 endpoint のどの ch から来たかを調べられます。たとえば、複数の mic を一つの bus に集めた時に、plugin は同じ録音 endpoint から来た ch を組にできます。
@@ -434,7 +463,7 @@ static bool same_capture_endpoint(const clap_host_t *host) {
 | `endpoint_id` | 同じ録音 endpoint なら、別々の port から開いても同じ値です。異なる録音 endpoint では値が異なります。値の大小や並びに意味はありません。 |
 | `endpoint_channel` | 録音 endpoint の中の 0 から数えた ch 番号です。録音元の ch が変わったかを調べる時は、`endpoint_id` と `endpoint_channel` の組を前の block の組と比べます。 |
 
-複数の録音 ch が混ざるなど、録音元が一つに定まらない時、`get()` は「分からない」ことを `false` で示します。Player、network の入口、試験の音の発生器から来た ch と、key 入力でも `false` を返します。`false` の時は書き込み先の値が変わりません。残った値を使ったり、録音元が分からない二つの ch を同じ録音 endpoint の組に入れたりしないでください。
+複数の録音 ch が混ざるなど、録音元が一つに定まらない時、`get()` は「分からない」ことを `false` で示します。Player、network の入口、試験の音の発生器、program の port から来た ch と、key 入力でも `false` を返します。`false` の時は書き込み先の値が変わりません。残った値を使ったり、録音元が分からない二つの ch を同じ録音 endpoint の組に入れたりしないでください。
 
 名前で指定した録音 device が停止し、host が同じ名前の別の録音 endpoint を開き直した場合、buffer に残った元の録音だけを使う block は元の識別を保ちます。新しい録音を初めて使う block からは、録音が無音でも、その port の ch の録音元は分からなくなります。mixer を作り直すか、構成の変更でその port を開き直すまで、この扱いが続きます。
 
@@ -443,6 +472,14 @@ static bool same_capture_endpoint(const clap_host_t *host) {
 識別は host を実行しているプロセス内だけで有効です。同じプロセス内では、mixer を作り直しても、同じ録音 endpoint が停止して復帰しても、その endpoint の識別は変わりません。別のプロセスで使うために識別を保存しないでください。
 
 host は、先に通る insert の main 入力の識別を、plugin が報告した遅延の分だけずらして同じ番号の main 出力の ch に引き継ぎます。識別が表すのは host の配線です。先の plugin が ch を混ぜる、並べ替える、音を生成するなどの処理をすると、識別と実際の音の中身が合わないことがあります。利用者は、録音元を読む plugin に必要な ch の対応を保てる順に insert を並べてください。
+
+#### 録音元を plugin の state に保存する
+
+plugin は、host の起動をまたいで録音元を照合する時に、`GHIDORAH_CLAP_EXT_PERSISTENT_INPUT_SOURCES` (`org.ghidorah.persistent-input-sources/1`) を `host->get_extension()` に渡します。拡張の取得と `get()` の呼び方、block との対応、「分からない」となる条件は `org.ghidorah.input-sources/1` と同じです。新しい拡張の `get()` は、録音元が分かる時に `ghidorah_clap_persistent_input_source_t` を書きます。
+
+plugin は `endpoint_id` の 16 byte をそのまま保存し、再度取得した値と `memcmp()` などで全 byte を照合できます。録音元の ch まで照合するには、0 から数える `endpoint_channel` も保存して照合します。plugin は、保存した値と同じ ch だと確かめてから、その ch の保存済みデータを使います。
+
+同じ backend の同じ endpoint からは、名前で開いても endpoint の id で開いても、mixer の再構築、host の再起動、OS の再起動の後に同じ値を取得できます。OS の更新や driver の再導入などで OS が endpoint の id を変更した場合、値が変わります。plugin は、以前の値で保存したデータを現在の endpoint のデータとして扱いません。この値は同じ OS インストール内で照合するためのものです。state を別の機器に移した場合、一致は保証されません。
 
 ## C ABI の構成と初期化
 
