@@ -366,7 +366,7 @@ strips:
   second: {input: capture1, channels: 1, layout: mono}
 ```
 
-mixer は、同じ clock の group の全 device に同じ clock 補正を掛けます。device が渡す音の中にある、device 間の遅れの差の動きは、そのまま残ります。mixer は開始時の遅れを測って揃える処理を行いません。device の停止と復帰、mixer の作り直しでは、その差が変わることがあります。利用者は同じ clock で動く録音 device にだけ同じ group 名を付けます。clock_group は device の input だけが受け、YAML では空の名前を拒否します。group を指定しない device は独立して clock のずれを吸収します。
+mixer は、同じ clock の group の全 device に同じ clock 補正を掛けます。device が渡す音の中にある、device 間の遅れの差の動きは、そのまま残ります。mixer は、buffer の長さが同じ組の録音 device について、音が届いた時刻を使って読み始めの位置を揃えます。まだ音が届いていない device と止まっている device の音は 0 とし、他の device を待たせません。後から読み始める device は、保持している音の範囲で、読んでいる device に位置を合わせます。位置を揃えるために、読む用意のできた device の音が保持から落ちるまで待つことはありません。buffer の目標量を保って読み続けるために、sample rate の低い device でより長い音が必要になる場合があります。mixer はその device の音を、必要な長さの差だけ古い位置から読み始めます。例えば、mixer の sample rate が 48 kHz で、buffer の長さが 20 ms または 40 ms の時、16 kHz と 48 kHz の device で必要な長さは同じです。device ごとの配送遅れの差や、buffer の長さを超えて音が失われた後の位置の差は残ることがあります。利用者は同じ clock で動く録音 device にだけ同じ group 名を付けます。clock_group は device の input だけが受け、YAML では空の名前を拒否します。group を指定しない device は独立して clock のずれを吸収します。
 
 ## CLAP の insert
 
