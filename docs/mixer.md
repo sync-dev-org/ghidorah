@@ -73,6 +73,15 @@ port の `kind` が `device`、`network`、`program` の時は、`input` と `ou
 
 device と network の各側の sample_rate の省略は mixer の rate を使います。明示した 0 は無効です。sample_format は pcm16 / pcm24 / float32 で、省略時は float32 です。buffer は有限の 20〜1000 ms、既定 40 ms です。network の max_datagram_bytes の既定は 1200 です。各側の値は `defaults.<kind>.<input|output>` の値を上書きし、その指定も無ければ native の既定を使います。defaults は sample_format、buffer_ms と、device の mode または network の max_datagram_bytes を受けます。
 
+network の input の `buffer_ms` は、packet の到着の揺れより長くします。揺れを吸収できる幅は、統計の `jitter_margin_ms` (24 kHz と 48 kHz では `buffer_ms` より約 10 ms 短い値) です。次の表は、Tailscale で直接つないだ host の間で、24 kHz 1 ch と 48 kHz 18 ch を 5 分ずつ送った計測からの目安です。揺れの値は、測った回ごとの値の範囲です。
+
+| 経路 | 揺れの 99.9 % の値 | 揺れの最大 | 遅延を短くしたい時 | 欠けを避けたい時 |
+|---|---|---|---|---|
+| 同じ拠点の別の host | 3〜35 ms | 19〜76 ms | 40 ms | 100 ms |
+| インターネットを経る別の拠点 | 12〜186 ms | 16〜259 ms | 100 ms | 300 ms |
+
+揺れは回線と時刻で変わるので、使う経路で `late_packets` の増え方を見て決めます。buffer を長くしても、途中で失われた UDP の packet は戻りません。中継 (DERP) を通る経路と、Tailscale を通さない経路は測っていません。
+
 利用者は Windows の一覧と完全に一致する名前を `device` に指定するか、一覧が返す Windows の endpoint の ID を `endpoint_id` に指定します。一つの側はどちらか一つだけを受けます。同じ名前の device が複数ある時、native は設定を拒否して候補の ID を返します。開き直す時は、名前で指定した側は名前を探し直し、ID で指定した側は同じ ID だけを開きます。YAML の書き出しは指定した形式を保ちます。mixer は指定した mode で device が持つ全 ch を開きます。mode は exclusive / shared で、native の既定は exclusive です。mixer は open の失敗を受けて別の mode を試しません。
 
 音声 device に見込む ch の数は、port の `input` と `output` に任意で指定できます。
