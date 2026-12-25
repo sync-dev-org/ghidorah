@@ -54,7 +54,7 @@ exe は、宣言した port の存在する各向きについて、`input` ま�
 
 録音 device が渡さなかった音の量は、`capture_missing_frames` と `capture_missing_ms` が前の表示からの増分を、`total_capture_missing_frames` と `total_capture_missing_ms` が累計を示します。入口の buffer 以下の欠けは、mixer が同じ長さの 0 で埋めて後続の録音位置を保ちます。[mixer の統計と device の復帰](mixer.md#meter統計device-の復帰)
 
-exe の `level` の行は、`kind` (`strip`、`send`、`bus`、`output`)、名前、ch を示します。`peak_dbfs`、`rms_dbfs`、`samples`、`exceeded_samples` は、前の表示の後に記録した音についての値です。`total_exceeded_samples` は運転開始からの累計です。無音の peak と RMS は `-inf` で、`samples == 0` は前の読みから音を記録していない事を示します。
+exe の `level` の行は、`kind` (`strip`、`send`、`bus`、`output`、`player`)、名前、ch を示します。`peak_dbfs`、`rms_dbfs`、`samples`、`exceeded_samples` は、前の表示の後に記録した音についての値です。`total_exceeded_samples` は運転開始からの累計です。無音の peak と RMS は `-inf` で、`samples == 0` は前の読みから音を記録していない事を示します。
 
 mixer は、device が止まっても他の音を処理し、同じ名前と mode の device の復帰を試みます。clock の device が止まった間は、mixer は network の出口へ block を送りません。利用者は表示された停止の理由を確認できます。
 

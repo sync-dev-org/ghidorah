@@ -86,7 +86,7 @@ REST の parameter と WebSocket の `parameters` の通知は、plugin の `def
 
 ブラウザは insert の順だけを変える時、`PATCH /configuration` の order 操作を使います。この操作は、編集画面を開いた時の state を復元せず、動作中の plugin の設定と処理の状態を保ちます。
 
-遠隔の制御の application は mixer の操作を ASGI の loop に集め、同じ loop から `check()` を周期的に呼びます。CLAP の insert を使う program は、この loop を program の main thread で動かします。
+遠隔の制御の application は、mixer を専用の thread で動かします。この thread は、mixer の生成、開始と停止、構成の読み出しと変更、parameter の書き込み、native GUI の開閉、破棄を行い、同じ thread の loop から `check()` を周期的に呼びます。CLAP の insert を使う時は、この thread が CLAP の main thread です。HTTP と WebSocket の受信、JSON の変換、送信は、別の thread で動く ASGI の loop が行います。ASGI の loop は、mixer を変える要求と構成を読み出す要求を、専用の thread に渡します。
 
 CLAP の insert の `ahead_blocks` は 0〜250 の整数で、既定は 0 です。1 以上では plugin が別の thread で処理され、指定した数の block 分だけ遅延が増えます。構成の GET、PUT、PATCH と YAML はこの値を保ち、PATCH の省略は現在値を保ち、reset は 0 に戻します。ブラウザの insert 編集は Ahead blocks で値を変え、insert の子の window は N と合計の遅延を示します。一覧の `latency_frames` は、この遅延と plugin が報告する遅延を含みます。
 
@@ -246,7 +246,7 @@ WebSocket の statistics は同じ階層に、その接続の native reader の 
 
 REST と WebSocket は各 port の向きの統計に `format_mismatch` を返します。`packets` は宣言と違う形式の datagram の累計、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format` (`pcm16`、`pcm24`、`float32`)、`block_frames` を持ちます。不一致を受けるまでは `received` は `null`、network の入口以外では両形式が `null` です。正しい形式の音が来ても履歴は残り、受け手を作り直すと累計は 0 になります。ブラウザの統計の子の window は累計と両方の形式を並べて示します。
 
-REST と WebSocket の `inserts` は、`/buses/main/inserts/effect` のような insert の path をキーにします。`total_queue_full_blocks` は先行の queue に出せなかった block の累計、`total_deadline_missed_blocks` は出した block の結果が期限に間に合わなかった回数の累計、`total_process_error_blocks` は plugin が音の処理で `CLAP_PROCESS_ERROR` を返した block の累計です。処理の失敗は `ahead_blocks` が 0 の時も数えます。plugin の restart では累計を保ち、insert を作り直すと 0 から始まります。REST の利用側は同じ insert が動き続けている間、二回の累計の差で増分を求められます。WebSocket は接続ごとの増分を `queue_full_blocks`、`deadline_missed_blocks`、`process_error_blocks` に出します。失敗の log は mixer が書きます。[CLAP の insert と先行処理](mixer.md#clap-insert)
+REST と WebSocket の `inserts` は、`/buses/main/inserts/effect` のような insert の path をキーにします。`total_queue_full_blocks` は先行の queue に出せなかった block の累計、`total_deadline_missed_blocks` は出した block の結果が期限に間に合わなかった回数の累計、`total_process_error_blocks` は plugin が音の処理で `CLAP_PROCESS_ERROR` を返した block の累計です。処理の失敗は `ahead_blocks` が 0 の時も数えます。plugin の restart では累計を保ち、insert を作り直すと 0 から始まります。REST の利用側は同じ insert が動き続けている間、二回の累計の差で増分を求められます。WebSocket は接続ごとの増分を `queue_full_blocks`、`deadline_missed_blocks`、`process_error_blocks` に出します。失敗の log は mixer が書きます。[CLAP の insert と先行処理](mixer.md#clap-の-insert)
 
 device が停止前と違う ch の数で戻ると、`device.unavailable` は `true` のままで、`device.reason` が前と後の ch の数と mixer を作り直す必要を示します。ch の数が元に戻っても、mixer を作り直すまで復帰しません。
 
@@ -294,7 +294,7 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 
 ### ghidorah-aec の専用の画面
 
-遠隔の制御の application は、エコー除去の CLAP の plugin ghidorah-aec (plugin id `dev.sync.ghidorah-aec`、v0.2.0 以降) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、新しい REST の口や設定を持ちません。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
+遠隔の制御の application は、エコー除去の CLAP の plugin ghidorah-aec (plugin id `dev.sync.ghidorah-aec`、v0.2.0 以降) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、専用の REST の口や設定を持ちません。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
 
 専用の画面の上側の表示は、次の二つを示します。
 
@@ -307,7 +307,7 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 
 ### ghidorah-spatial の専用の画面
 
-遠隔の制御の application は、beamforming の CLAP の plugin ghidorah-spatial (plugin id `dev.sync.ghidorah-spatial`) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、新しい REST の口や設定を持ちません。plugin の parameter id は `種類 × 65536 + 番号` です。画面は、位置、beam、mic の数を ch の数で決め打ちせず、plugin の種類 16、32、48 の parameter にある番号から決めます。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
+遠隔の制御の application は、beamforming の CLAP の plugin ghidorah-spatial (plugin id `dev.sync.ghidorah-spatial`) の insert の子の window に、汎用の部品の代わりに専用の画面を示します。専用の画面は、ほかの insert と同じ parameter の読み書きの口と WebSocket だけを使い、専用の REST の口や設定を持ちません。plugin の parameter id は `種類 × 65536 + 番号` です。画面は、位置、beam、mic の数を ch の数で決め打ちせず、plugin の種類 16、32、48 の parameter にある番号から決めます。子の window は汎用の画面より広く開き、利用者は角を掴んで大きさを変えられます。
 
 専用の画面は、上から次の順に示します。
 
