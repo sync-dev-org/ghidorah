@@ -316,7 +316,7 @@ with gd.Mixer.from_file("program-port.yaml") as mixer:
 
 | 操作 | 結果 |
 |---|---|
-| `mixer.write_program(port, samples)` | 全 frame をコピーし、`None` を返します。全 frame が buffer の空きに入らない時は何も書かず、空きを待たずに `RuntimeError` を送出します。呼び出しが返ったら配列を使い直せます |
+| `mixer.write_program(port, samples)` | 全 frame をコピーし、`None` を返します。全 frame が buffer の空きに入らない時は何も書かず、空きを待たずに `RuntimeError` を送出します。この時は、同じ音を後で書き直します。入力の `buffer_ms` より長い音は、一度には受け付けません。入力と mixer がともに 48 kHz の時、満杯になるまで書き続けると、`buffer_ms` が 40 ms 以上なら、その 2 倍より約 12 ms 多いところまで音が溜まります。上限は既定の 40 ms で 92 ms、最小の 20 ms で 72 ms です。呼び出しが返ったら配列を使い直せます |
 | `mixer.read_program(port, samples, timeout_ms)` | 次の 1 block を配列に書き、読んだ frame 数を `int` で返します。時間切れでは配列を変えず `gd.TimeoutError` を送出します。待たずに確認する時は `timeout_ms=0` を指定します |
 | `mixer.program_output_dropped_frames(port)` | 出力の buffer から捨てた音の累計を frame 単位の `int` で返します |
 
