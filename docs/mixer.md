@@ -291,7 +291,7 @@ C ABI では `ghidorah_port_config_init(GHIDORAH_PORT_PROGRAM, &port)` で `ghid
 
 書く関数は、入力の `buffer_ms` の長さまでの任意の frame 数を受け、buffer に全部入る時は全 frame をコピーして `GHIDORAH_OK` を返します。全部は入らない時は何も受け付けず、空きを待たずに `GHIDORAH_BUFFER_FULL` を返します。満杯の時は、同じ音を後で書き直します。`buffer_ms` より長い音は、一度には受け付けません。入力と mixer がともに 48 kHz の時、満杯になるまで書き続けると、`buffer_ms` が 40 ms 以上なら、その 2 倍より約 12 ms 多いところまで音が溜まります。上限は既定の 40 ms で 92 ms、最小の 20 ms で 72 ms です。呼び出しが返ったら、渡した領域を使い直せます。mixer は、読む時刻までに届かない音を 0 にします。
 
-program が最初に音を書き、変換が始まってから、mixer は届かない音をその入口の統計の `missing_frames` と `total_missing_frames` に数えます。C では statistics reader の `ghidorah_statistics_reader_read` に port 名と `GHIDORAH_SIDE_INPUT` を渡して読みます。連続した欠けが入口の buffer の長さを超えた時は、`ghidorah_mixer_port_input_gap` の `duration_ms`、または C++ / Python の port の状態の `input_gap.duration_ms` で欠けの長さを読めます。
+program が最初に音を書き、変換が始まってから、mixer は届かない音をその入口の統計の `missing_frames` と `total_missing_frames` に数えます。C では statistics reader の `ghidorah_statistics_reader_read` に port 名と `GHIDORAH_SIDE_INPUT` を渡して読みます。連続した欠けが入口の buffer の長さを超えた時は、`ghidorah_mixer_port_input_gap` の `duration_ms`、または C++ / Python の port の状態の `input_gap.duration_ms` で欠けの長さを読めます。書き込みを止めて欠けが入口の buffer の長さを超えた後は、mixer の起動時と同じように buffer の長さを目安に音を溜め、復帰後に受け付けた音を先頭から一度だけ出します。
 
 読む関数は、次の 1 block の音を領域に書き、`GHIDORAH_OK` と読んだ frame 数を返します。`frames` は mixer の sample rate で 4 ms に当たる frame 数を最も近い整数にした値です。16 kHz では 64 frame です。次の block がまだなければ `timeout_ms` まで待ちます。0 は待たずに確認します。時間切れでは `GHIDORAH_TIMEOUT` を返し、`frames_read` は 0 で、sample の領域は変わりません。
 

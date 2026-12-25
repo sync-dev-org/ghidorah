@@ -320,7 +320,7 @@ with gd.Mixer.from_file("program-port.yaml") as mixer:
 | `mixer.read_program(port, samples, timeout_ms)` | 次の 1 block を配列に書き、読んだ frame 数を `int` で返します。時間切れでは配列を変えず `gd.TimeoutError` を送出します。待たずに確認する時は `timeout_ms=0` を指定します |
 | `mixer.program_output_dropped_frames(port)` | 出力の buffer から捨てた音の累計を frame 単位の `int` で返します |
 
-読み書きには C 連続の float32 の配列を `(frames, channels)` の形で渡します。読む側の配列は書き込み可能で、mixer の 1 block と同じ frame 数が必要です。dtype、ch 数、形が合わない時は `TypeError` または `ValueError` を送出し、音を読み書きしません。Python の binding は読み書きの処理中と読み出しを待つ間に GIL を外します。同じ port の同じ方向は一度に一つの thread から呼びます。別の thread を使う時は mixer を停止し、読み書きの thread が終わってから `close()` または `with` の終了に進みます。
+読み書きには C 連続の float32 の配列を `(frames, channels)` の形で渡します。読む側の配列は書き込み可能で、mixer の 1 block と同じ frame 数が必要です。dtype、ch 数、形が合わない時は `TypeError` または `ValueError` を送出し、音を読み書きしません。Python の binding は読み書きの処理中と読み出しを待つ間に GIL を外します。同じ port の同じ方向は一度に一つの thread から呼びます。別の thread を使う時は mixer を停止し、読み書きの thread が終わってから `close()` または `with` の終了に進みます。書き込みを止めて欠けが入口の buffer の長さを超えた後は、mixer の起動時と同じように buffer の長さを目安に音を溜め、復帰後に受け付けた音を先頭から一度だけ出します。
 
 mixer の停止、port の削除や宣言の変更、mixer の作り直しが起きると、待っていた `read_program` は配列を変えずに理由付きの `RuntimeError` を送出します。停止後の読み書きも `RuntimeError` を送出し、外した port の方向を指定した場合は `ValueError` を送出します。同じ名前で置き直した時や mixer を作り直した時は、次の読み書きから新しい port を使います。
 
