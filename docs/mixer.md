@@ -756,7 +756,7 @@ statistics と level の reader は、どの thread からでも、controller �
 
 mixer は、異なる公称 rate と clock の外の音との間で sample rate と clock のずれを一緒に変換します。buffer は、補間が先読みした後に残る未読量の時間平均の目標です。mixer は、届かなかった音の位置を 0 として時刻を保ち、後から届いた音で差し替えません。network の受け手は、受信中の stream から buffer より長く packet が来なかった時、次の stream を送り手の address と port を問わず受け直します。受信中の stream の packet が届き続けても、音として受け付けられない状態が `buffer_ms` より長く続いた時は、次の新しい packet から同じ stream を受け直し、その音を buffer の長さの遅延になる位置へ置きます。受け直すまでの欠けは 0 で埋め、出力時刻を保ちます。受け直した後も clock のずれが変わり続ける間や、mixer が入力の読み位置を置き直した後は、実際の出力の遅延が buffer の長さと異なることがあります。sample rate の変換は、その後の遅延や、早着で増えた音の量を buffer の長さへ近づけます。
 
-device が止まっても mixer は他の音を続け、止まった入力は無音、出力は捨て読みとして扱います。mixer は同じ名前と mode の device の復帰を試み、clock の device が止まった間は network の出口へ送りません。device の全 ch 数が変わった時は復帰を待ち、異なる数を使うには構成から mixer を作り直します。
+device が止まっても mixer は他の音を続け、止まった入力は無音、出力は捨て読みとして扱います。mixer は同じ名前と mode の device の復帰を試み、clock の device が止まった間は、mixer は経過時間に沿って音を進め、network の出口へは送りません。device の全 ch 数が変わった時は復帰を待ち、異なる数を使うには構成から mixer を作り直します。
 
 network の出口が音を送れない時も、mixer は他の音を続けます。例えば、宛先への経路が消えた時や、firewall が送信を拒んだ時です。mixer は送れなかった block を捨て、次の block からも送信を試みます。送れた block は、失敗が無かった時と同じ位置の音で、捨てた音を後から送ることはありません。失敗してから、失敗の無い送信が 1 秒続くまでの間、出口の統計と状態の `device` は `unavailable` が 1 (Python は `True`) になり、`name` が port の名前、`reason` が最後の失敗の理由を示します。log には、始まりに `network send failed name="<port>" time_ns=<時刻> reason="<理由>"`、終わりに `network send recovered name="<port>" time_ns=<時刻> duration_ms=<続いた時間> failed_blocks=<送れなかった block の数>` を一行ずつ書きます。時刻は mixer の単調 clock の ns です。OS が送信を受け付けた音が相手に届いたかどうかは、この状態では分かりません。
 
