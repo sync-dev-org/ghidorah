@@ -82,7 +82,7 @@ network の input の `buffer_ms` は、packet の到着の揺れより長くし
 
 揺れは回線と時刻で変わるので、使う経路で `late_packets` の増え方を見て決めます。buffer を長くしても、途中で失われた UDP の packet は戻りません。中継 (DERP) を通る経路と、Tailscale を通さない経路は測っていません。
 
-利用者は Windows の一覧と完全に一致する名前を `device` に指定するか、一覧が返す Windows の endpoint の ID を `endpoint_id` に指定します。一つの側はどちらか一つだけを受けます。同じ名前の device が複数ある時、native は設定を拒否して候補の ID を返します。開き直す時は、名前で指定した側は名前を探し直し、ID で指定した側は同じ ID だけを開きます。YAML の書き出しは指定した形式を保ちます。mixer は指定した mode で device が持つ全 ch を開きます。mode は exclusive / shared で、native の既定は exclusive です。mixer は open の失敗を受けて別の mode を試しません。
+利用者は Windows の一覧と完全に一致する名前を `device` に指定するか、一覧が返す Windows の endpoint の ID を `endpoint_id` に指定します。一つの側はどちらか一つだけを受けます。同じ名前の device が複数ある時、native は設定を拒否して候補の ID を返します。開き直す時は、名前で指定した側は名前を探し直し、ID で指定した側は同じ ID だけを開きます。YAML の書き出しは指定した形式を保ちます。mixer は指定した mode で device が持つ全 ch を開きます。mode は exclusive / shared で、native の既定は exclusive です。mixer は open の失敗を受けて別の mode を試しません。shared mode の録音 device に要る Windows の version は [Windows の前提](install.md#windows-の前提) にあります。
 
 音声 device に見込む ch の数は、port の `input` と `output` に任意で指定できます。
 

@@ -32,6 +32,8 @@ Windows の zip に入る exe と DLL、および `ghidorah` と `ghidorah-proto
 
 利用者は [Microsoft の入手先](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) から最新の対応 version の x64 の再頒布 package を取得し、install してください。再頒布 package が無いと、`bin\ghidorah.exe --version` の実行や `import ghidorah` が DLL の不足で止まります。再頒布 package を入れてから、exe または Python を起動し直してください。
 
+shared mode の録音 device のうち、Windows が決めた device の既定の周期で動く物を開くには、Windows 10 の version 1803 以降が必要です。それより古い Windows では、その device を開く時に理由の付いたエラーになります。exclusive mode の録音 device と、再生 device には、この条件はありません。
+
 ## C と C++ から protocol だけを使う
 
 利用者は OS に合う `ghidorah-protocol-VERSION-windows-x86_64.zip` または `ghidorah-protocol-VERSION-linux-x86_64.tar.gz` 一つを取得し、展開してください。
