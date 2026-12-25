@@ -15,7 +15,7 @@ ghidorah run mixer.yaml --interval-ms 1000
 
 `check` は、YAML の欄、値、参照、音の形式、bus の輪、出口の ch の重なりを検査します。この command は音声 device と network の port を開かず、音を流しません。検査の成功は、device の実際の ch 数との整合、exclusive mode での open、指定した port への bind を保証しません。
 
-`run` は、起動時に読み込んだ構成で mixer を開始し、Ctrl+C または停止 signal まで動かします。`--interval-ms` は正の整数を受け、統計と level の表示の間隔を ms で指定します。既定の間隔は 1000 ms です。利用者が動いている構成を操作する時は、[library](mixer.md) または [遠隔の制御の application](control.md) を使います。
+`run` は、起動時に読み込んだ構成で mixer を開始し、Ctrl+C または停止 signal まで動かします。plugin の失敗、device の停止、network の出口の送信の失敗など、音の処理が続く失敗は、理由を標準エラーに示して動き続けます。音の処理が止まった時は、理由を示して終了 code 1 で終わります。`--interval-ms` は正の整数を受け、統計と level の表示の間隔を ms で指定します。既定の間隔は 1000 ms です。利用者が動いている構成を操作する時は、[library](mixer.md) または [遠隔の制御の application](control.md) を使います。
 
 ## YAML の例
 
@@ -50,12 +50,12 @@ native の parser は、省略した sample の形式、buffer、EQ、dynamics �
 
 起動した mixer は、network の受ける側について `running input="peer" port=番号` を表示します。この番号は実際に bind した port です。YAML に宣言した `port: 0` は構成の値として残ります。
 
-exe は、宣言した port の存在する各向きについて、`input` または `output` から始まる `key=value` の行を表示します。`name` は port の名前、`missing_frames` と `late_packets` は前の表示の後からの増分、`jitter_margin_ms` は揺れを吸収できる幅です。未使用の宣言も一覧に含まれます。`device_unavailable` と `clock_device_unavailable` は停止中に 1 となり、同じ接頭辞の `_name` と `_reason` が名前と理由を示します。
+exe は、宣言した port の存在する各向きについて、`input` または `output` から始まる `key=value` の行を表示します。`name` は port の名前、`missing_frames` と `late_packets` は前の表示の後からの増分、`jitter_margin_ms` は揺れを吸収できる幅です。未使用の宣言も一覧に含まれます。`device_unavailable` と `clock_device_unavailable` は停止中に 1 となり、同じ接頭辞の `_name` と `_reason` が名前と理由を示します。network の出口が音を送れない間も `device_unavailable` が 1 となり、`device_name` が port の名前、`device_reason` が送信の失敗の理由を示します。
 
 録音 device が渡さなかった音の量は、`capture_missing_frames` と `capture_missing_ms` が前の表示からの増分を、`total_capture_missing_frames` と `total_capture_missing_ms` が累計を示します。入口の buffer 以下の欠けは、mixer が同じ長さの 0 で埋めて後続の録音位置を保ちます。[mixer の統計と device の復帰](mixer.md#meter統計device-の復帰)
 
 exe の `level` の行は、`kind` (`strip`、`send`、`bus`、`output`、`player`)、名前、ch を示します。`peak_dbfs`、`rms_dbfs`、`samples`、`exceeded_samples` は、前の表示の後に記録した音についての値です。`total_exceeded_samples` は運転開始からの累計です。無音の peak と RMS は `-inf` で、`samples == 0` は前の読みから音を記録していない事を示します。
 
-mixer は、device が止まっても他の音を処理し、同じ名前と mode の device の復帰を試みます。clock の device が止まった間は、mixer は network の出口へ block を送りません。利用者は表示された停止の理由を確認できます。
+mixer は、device が止まっても他の音を処理し、同じ名前と mode の device の復帰を試みます。clock の device が止まった間は、mixer は network の出口へ block を送りません。network の出口が音を送れない時は、送れなかった音だけを捨てて送信を試み続けます。利用者は表示された停止の理由を確認できます。
 
 Recorder の port を宣言しただけでは録り始めません。録り始めと停止は、[遠隔の制御の application](control.md#recorder-の操作)、C ABI / C++ または Python から行います。exe の `run` は録音操作の入口を持ちません。

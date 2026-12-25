@@ -32,7 +32,7 @@ print(gd.version())
 
 受信中の stream の packet が届き続けても、音として受け付けられない状態が `buffer_ms` より長く続いた時は、次の新しい packet から同じ stream を受け直します。受け手は受け直した音を buffer の長さの遅延になる位置へ置き、それまでの欠けは 0 で埋めて読み出し時刻を保ちます。clock のずれが変わり続ける間や、mixer が入力の読み位置を置き直した後は、実際の出力の遅延が buffer の長さと異なることがあります。sample rate の変換は、その後の遅延や、早着で増えた音の量を buffer の長さへ近づけます。
 
-受け手の `statistics()` は `received_packets`、`missing_packets`、`late_packets`、`sender_sample_rate` を返します。`missing_packets` は確定した欠けた fragment 数、`late_packets` は読み終えた位置や保持範囲の外へ届いて捨てた packet 数です。送り手の `ping(timeout_ms)` は往復の時間を ms で返します。`with` は送り手と受け手を終了時に閉じます。
+受け手の `statistics()` は `received_packets`、`missing_packets`、`late_packets`、`sender_sample_rate` を返します。`missing_packets` は確定した欠けた fragment 数、`late_packets` は読み終えた位置や保持範囲の外へ届いて捨てた packet 数です。送り手の `ping(timeout_ms)` は往復の時間を ms で返します。`with` は送り手と受け手を終了時に閉じます。`close()` と `with` の終了は、その後の新しい呼び出しを `RuntimeError` で断り、ほかの thread で進んでいる呼び出しの終わり (`read` と `ping` は `timeout_ms` まで) を待ち、port を空けてから戻ります。
 
 `read(timeout_ms)` が時間切れになった時は、組み込みの `TimeoutError` を継承する `gd.TimeoutError` が発生します。`gd.version()` は library と package の version を返します。
 
@@ -279,7 +279,7 @@ network の入口は `mixer.port_state(name, side).format_mismatch` と `reader.
 
 利用者は `mixer.level_reader()` で、読み手ごとの peak、RMS、samples、exceeded_samples、total_exceeded_samples を得ます。native の無音は `-inf` で、samples が 0 なら前の読みから音を記録していません。利用者は mixer を作り直した後、新しい運転の level reader を取り直します。以前の reader は以前の運転の記録を保持し、`close()` で閉じられます。
 
-`start` は開始、`stop` は停止、`close` は破棄です。`with Mixer(...)` は開始し、終了時に破棄します。利用者は一つの mixer の controller の操作を直列に行います。独立した reader は音の処理と並行して読めます。構成、snapshot、取得した測定値は所有するコピーですが、statistics reader は mixer の破棄後に読むと理由付きで拒否します。
+`start` は開始、`stop` は停止、`close` は破棄です。音の処理が失敗で止まった mixer への `start` は、その失敗の理由を例外で返します。`with Mixer(...)` は開始し、終了時に破棄します。利用者は一つの mixer の controller の操作を直列に行います。独立した reader は音の処理と並行して読めます。構成、snapshot、取得した測定値は所有するコピーですが、statistics reader は mixer の破棄後に読むと理由付きで拒否します。
 
 `StripParameters(delay_ms=12.5)` と `BusParameters(delay_ms=12.5)` は、node の全ての ch を同じ時間だけ遅らせます。単位は ms、範囲は 0〜3000、完全な構成での既定は 0 です。`None` は差分での省略を表します。利用者は `mixer.set_parameter("strips/voice/delay_ms", 12.5)` で動作中に変更でき、一覧と変化の知らせ、完全な構成、YAML は同じ値を返します。[内蔵の delay](mixer.md#内蔵の-delay) は処理順と変更時の音を説明します。
 

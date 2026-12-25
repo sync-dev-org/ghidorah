@@ -134,7 +134,7 @@ server は構成を native に渡し、既定、正規化、検査と作り直�
 
 ### 構成の差分を一括で渡す
 
-PATCH /configuration は operations の配列を受け、操作を配列の順に一つの変更として扱います。merge と reset の configuration は、完全な構成と同じ欄を持ち、必要な欄だけを書けます。merge は key の無い欄を保ち、新しく足す物の省いた欄に既定を使います。reset は書いた欄だけを既定へ戻し、値そのものを使いません。key のある null は拒否します。false、0、空の配列は指定した値です。
+PATCH /configuration は operations の配列を受け、操作を配列の順に一つの変更として扱います。merge と reset の configuration は、完全な構成と同じ欄を持ち、必要な欄だけを書けます。merge は key の無い欄を保ち、新しく足す物の省いた欄に既定を使います。reset は書いた欄だけを既定へ戻し、値そのものを使いません。key のある null は拒否します。false、0、空の配列は指定した値です。mixer の sample rate を変える時、EQ の周波数は[差分の決まり](mixer.md#構成の差分での-eq-の周波数)に従います。
 
 次の JSON は、起動の例の voice の固定 EQ と fader を変え、mute を既定に戻し、main の出口を外し、strip の順を指定します。利用者はこの body を Content-Type: application/json で PATCH /configuration に渡します。
 
@@ -242,7 +242,7 @@ REST の GET /statistics は、次のように port と向きで状態と累計�
 }
 ```
 
-WebSocket の statistics は同じ階層に、その接続の native reader の missing_frames / late_packets の増分を足します。各累計は、現在の counter の履歴についての値です。port の資源や入力の read view を live で作り直すと、その counter の累計は 0 から始まり、mixer の generation は変わらない場合があります。REST は履歴の識別を返さないため、program は REST の二つの累計を引いて増分とは判断せず、WebSocket の native reader が返す増分を受け取ります。native は交代した counter だけの前回値を 0 として扱い、他の読み手や保った履歴の前回値を変えません。device と clock_device は停止と理由を示し、復帰した後は unavailable が false になります。
+WebSocket の statistics は同じ階層に、その接続の native reader の missing_frames / late_packets の増分を足します。各累計は、現在の counter の履歴についての値です。port の資源や入力の read view を live で作り直すと、その counter の累計は 0 から始まり、mixer の generation は変わらない場合があります。REST は履歴の識別を返さないため、program は REST の二つの累計を引いて増分とは判断せず、WebSocket の native reader が返す増分を受け取ります。native は交代した counter だけの前回値を 0 として扱い、他の読み手や保った履歴の前回値を変えません。device と clock_device は停止と理由を示し、復帰した後は unavailable が false になります。network の output の device は、音を送れない時に port の名前と理由を示し、失敗の無い送信が 1 秒続くと unavailable が false に戻ります。その間も他の port の音は続きます。
 
 REST と WebSocket は各 port の向きの統計に `format_mismatch` を返します。`packets` は宣言と違う形式の datagram の累計、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format` (`pcm16`、`pcm24`、`float32`)、`block_frames` を持ちます。不一致を受けるまでは `received` は `null`、network の入口以外では両形式が `null` です。正しい形式の音が来ても履歴は残り、受け手を作り直すと累計は 0 になります。ブラウザの統計の子の window は累計と両方の形式を並べて示します。
 
@@ -262,9 +262,9 @@ CLAP の plugin が main 以外の入力 (sidechain) を持つ時、insert の�
 
 External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受けます。Edit port は実際の受信番号を示し、device の ch 数を Observed channels と表示します。停止中の録音 device の ch 数は Port channels と表示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
 
-ブラウザは完全な構成を読んで編集した値を PUT します。strip、bus、insert、send、port、mixer の設定を編集する window では、Apply の時に今の構成を読み直し、編集する欄が window を開いた後に変わった場合や対象が無くなった場合は、書き込まずに理由を示します。欄が変わった場合は window を開き直して今の値から編集できます。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示します。利用者が許した時は今の構成を読み直し、編集する欄を再び比較して、受け付けられる場合は今の構成に編集を当て直した値を true で送ります。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
+ブラウザは完全な構成を読んで編集した値を PUT します。Mixer settings で sample rate を変えた時は、sample rate、clock と network の出す側の rate だけを PATCH で送ります。strip、bus、insert、send、port、mixer の設定を編集する window では、Apply の時に今の構成を読み直し、編集する欄が window を開いた後に変わった場合や対象が無くなった場合は、書き込まずに理由を示します。欄が変わった場合は window を開き直して今の値から編集できます。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示します。利用者が許した時は今の構成を読み直し、編集する欄を再び比較して、受け付けられる場合は今の構成に編集を当て直した値を true で送ります。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
 
-各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と device の停止の理由を子の window に示します。停止中の列は Device stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
+各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と、device または network の出口の停止の理由を子の window に示します。停止中の列は I/O stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
 
 利用者は fader と knob を縦に drag し、矢印と Page Up / Page Down でも操作できます。Shift は細かい操作、double-click は 0 dB または PAN の中央へ戻します。画面は狭い時に列を横へ scroll し、別の program の REST による値と構成の変更にも従います。application は HTML、JavaScript、CSS を同じ server から配り、外部の CDN や JavaScript の build の準備を必要としません。
 
