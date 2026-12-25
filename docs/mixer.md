@@ -389,7 +389,9 @@ native は state 拡張の無い plugin と、main の入出力の ch 数を str
 
 parameter の `name` と path の末尾は CLAP の parameter id の十進文字列です。一覧は `display_name`、範囲、`writable` と plugin の列挙順を示す `order` を持ちます。書けない出力の parameter も同じ一覧で読めます。一覧は mixer が受け付けた値を返します。plugin が自分で値を変えた時は、その値を受け付けた値として返します。
 
-C ABI の `ghidorah_parameter_info` は `has_default` / `default_value`、CLAP の flag の値を保つ `clap_flags`、module の階層を表す `module`、現在値の文字列 `value_text`、値ごとの文字列 `value_texts` と `value_text_count` も返します。`value_text` は同じ snapshot の `real_value` を変換した文字列で、変換できない時は NULL です。`value_texts` は `double value` と `const char* text` の組で、`STEPPED` の全整数値が 256 個以下の範囲に限り、変換できた値だけを返します。連続値と大きな範囲の配列は空ですが、現在値の文字列は返します。全ての pointer は snapshot の破棄まで有効です。C++ の `ParameterInfo` は同じ内容を所有し、既定値と現在値の文字列を `std::optional`、値ごとの文字列を `std::vector<ParameterValueText>` で返します。plugin による属性と文字列の rescan は、数値が同じでも parameter の revision に反映されます。
+C ABI の `ghidorah_parameter_info` は、plugin が報告する既定の値を `has_default` / `default_value` で返します。strip、bus、send の組み込みの parameter では、`has_default` は 1 で、`default_value` は構成でその欄を省いた時の値です。EQ の周波数の既定は mixer の sample rate で変わります。bool の parameter では 0 または 1、send の ch の組の gain では、組の `gain_db` を省いた時の値を返し、同じ組を重ねて書いた時は重ねた全体の gain を返します。plugin の parameter かどうかは `entity_kind` で見分けます。
+
+C ABI の `ghidorah_parameter_info` は、CLAP の flag の値を保つ `clap_flags`、module の階層を表す `module`、現在値の文字列 `value_text`、値ごとの文字列 `value_texts` と `value_text_count` も返します。`value_text` は同じ snapshot の `real_value` を変換した文字列で、変換できない時は NULL です。`value_texts` は `double value` と `const char* text` の組で、`STEPPED` の全整数値が 256 個以下の範囲に限り、変換できた値だけを返します。連続値と大きな範囲の配列は空ですが、現在値の文字列は返します。全ての pointer は snapshot の破棄まで有効です。C++ の `ParameterInfo` は同じ内容を所有し、既定値と現在値の文字列を `std::optional`、値ごとの文字列を `std::vector<ParameterValueText>` で返します。plugin による属性と文字列の rescan は、数値が同じでも parameter の revision に反映されます。
 
 CLAP の insert は `ahead_blocks` に 0〜250 の整数を指定でき、既定は 0 です。0 では mixer の音の thread が同期して処理し、動作中の parameter の変更を次の block で渡します。1 以上では別の thread が処理し、指定した数の block 分だけ遅延が増えます。期限に間に合わない結果の位置は 0 になり、遅れた結果を後の時刻へずらして出しません。mixer は、この遅延と plugin が報告する遅延を合算して、bus が send の音を足す前に道の時刻を揃えます。一覧の `ahead_blocks` は指定した数、`latency_frames` は両方を含む遅延を返します。差分で省いた `ahead_blocks` は現在値を保ち、reset は 0 に戻します。OS や音声 device の clock で実 block の処理が続く間、先行処理の worker は、変更を受け付けた後に取り込む最初の実 block の先頭で、その時点の最新の parameter の値を plugin に渡します。
 
@@ -399,7 +401,7 @@ CLAP の insert は `ahead_blocks` に 0〜250 の整数を指定でき、既定
 
 `CLAP process error` の log は、insert ごとに strip または bus の名前、insert の `name`、件数 `count`、最初と最後の発生時刻 `first_time_ns` と `last_time_ns` を一行にまとめます。失敗が続く間は通常の確認で同じ insert の行を少なくとも 1 秒空けて書き、停止や insert の取り外しで残りの件数を書きます。時刻は OS の単調増加する時間のナノ秒です。
 
-CLAP の insert を持つ mixer のアプリは、mixer の生成、構成変更、state の保存と復元、破棄、plugin の parameter の操作を program の main thread で行います。アプリは同じ thread の loop から `ghidorah_mixer_check` / C++ の `Mixer::check()` を呼び、plugin の main-thread callback、timer、POSIX の file descriptor の通知を処理します。plugin を持たない mixer の controller の操作は、どの thread からでも、一度に一つずつ行えます。
+CLAP の insert を持つ mixer のアプリは、mixer の生成、構成変更、state の保存と復元、破棄、plugin の parameter の操作を program の main thread で行います。アプリは同じ thread の loop から `ghidorah_mixer_check` / C++ の `Mixer::check()` を呼び、plugin の main-thread callback、timer、POSIX の file descriptor の通知を処理します。例外と error の文が示す plugin の失敗の理由は、`CLAP insert bus="main" name="effect": ` のように、strip または bus の名前と insert の名前で始まります。ただし、insert か parameter を指定した操作で、指定した insert 自身が失敗した時は、理由だけを示します。状態の `failure_reason` も、理由だけを持ちます。plugin を持たない mixer の controller の操作は、どの thread からでも、一度に一つずつ行えます。
 
 C ABI の `ghidorah_insert_config.clap` は `ghidorah_clap_settings` を指します。利用者は `path`、`plugin_id`、`state` と `state_size`、各 `has_*` を渡します。C++ の `Insert.clap` は `ClapSettings` を持ちます。どちらも同じ構成と差分の省略、reset、削除の決まりを使います。
 

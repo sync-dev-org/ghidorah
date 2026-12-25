@@ -247,7 +247,9 @@ print(config.to_yaml())
 
 CLAP の parameter は `name` と path に十進文字列の parameter id を使い、`display_name` に表示名を返します。`writable=False` の出力の parameter は読むことができ、書く操作は拒否されます。`order` は plugin が列挙した順を示します。一覧は mixer が受け付けた値を返します。構成の読み出しと YAML の書き出しは保存時点の plugin state を返します。
 
-`ParameterInfo` は plugin の `default_value`、CLAP の flag をそのまま持つ `clap_flags`、`/` で階層を表す `module` を返します。`value_text` は同じ snapshot の `real_value` を表示する文字列で、plugin が変換できない時は `None` です。`value_texts` は `value` と `text` を持つ読み取り専用の `ParameterValueText` の list で、`STEPPED` の範囲の全整数値が 256 個以下なら、文字列を得られた値だけを持ちます。それを超える範囲と連続値には空の list を返し、現在値の文字列は別に返します。組み込みの parameter は `default_value=None`、`clap_flags=0`、`module=""`、`value_text=None` と空の list を返します。plugin が文字列や属性を変えて rescan を求めると、数値が同じでも `parameters(previous.revision)` に変化した parameter が現れます。
+`ParameterInfo.default_value` は、strip、bus、send の組み込みの parameter では、構成でその欄を省いた時の値です。bool の parameter では 0 または 1、send の ch の組の gain では、組の `gain_db` を省いた時の値で、同じ組を重ねて書いた時は重ねた全体の gain です。CLAP の parameter では、plugin が報告する既定の値です。plugin の parameter かどうかは、`default_value` の有無ではなく `entity_kind` で見分けます。
+
+`ParameterInfo` は、CLAP の flag をそのまま持つ `clap_flags`、`/` で階層を表す `module` を返します。`value_text` は同じ snapshot の `real_value` を表示する文字列で、plugin が変換できない時は `None` です。`value_texts` は `value` と `text` を持つ読み取り専用の `ParameterValueText` の list で、`STEPPED` の範囲の全整数値が 256 個以下なら、文字列を得られた値だけを持ちます。それを超える範囲と連続値には空の list を返し、現在値の文字列は別に返します。組み込みの parameter は `clap_flags=0`、`module=""`、`value_text=None` と空の list を返します。plugin が文字列や属性を変えて rescan を求めると、数値が同じでも `parameters(previous.revision)` に変化した parameter が現れます。
 
 `ClapSettings(ahead_blocks=N)` は 0〜250 の整数を受け、既定の 0 では同期して処理します。1 以上では別の thread が処理し、N block の遅延が加わります。`ahead_blocks=None` は差分での省略、0 は明示値です。一覧の insert は `ahead_blocks` と N を含む `latency_frames` を返します。OS や音声 device を clock にした mixer で実 block の処理が続く間、先行処理の worker は、変更を受け付けた後に取り込む最初の実 block の先頭で、その時点の最新の parameter の値を plugin に渡します。同じ clock の同期処理中は次の block で反映します。
 
@@ -255,7 +257,7 @@ CLAP の parameter は `name` と path に十進文字列の parameter id を使
 
 insert の設定を引き継いで mixer を作り直す場合、新しい instance は、mixer が作り直しの準備で取得した plugin の state を使います。その後に古い instance が受け取った値は、新しい instance に引き継がれません。処理待ちの値を残すには、`configuration()` や `to_yaml()` で保存する前、または作り直しを伴う変更を適用する前に、`process_program()` でその insert に 1 block 処理させてください。
 
-CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成の変更、state の保存と復元、close、plugin の parameter と GUI の操作を program の main thread で行い、その loop から `mixer.check()` を周期的に呼びます。`check()` は plugin の main-thread callback、timer、POSIX の file descriptor の通知と Windows の window の message を処理します。plugin を持たない mixer の controller の操作は、どの thread からでも、一度に一つずつ行えます。
+CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成の変更、state の保存と復元、close、plugin の parameter と GUI の操作を program の main thread で行い、その loop から `mixer.check()` を周期的に呼びます。`check()` は plugin の main-thread callback、timer、POSIX の file descriptor の通知と Windows の window の message を処理します。例外が示す plugin の失敗の理由は、`CLAP insert bus="main" name="effect": ` のように、strip または bus の名前と insert の名前で始まります。ただし、insert か parameter を指定した操作で、指定した insert 自身が失敗した時は、理由だけを示します。状態の `failure_reason` も、理由だけを持ちます。plugin を持たない mixer の controller の操作は、どの thread からでも、一度に一つずつ行えます。
 
 利用者は `mixer.open_insert_gui(gd.NodeKind.BUS, "main", "effect")` で、指定した insert の native GUI を mixer のアプリが動く Windows の desktop に開き、`close_insert_gui` に同じ引数を渡して閉じます。strip は `gd.NodeKind.STRIP` で指定します。同じ plugin の複数の insert は別の window を持ちます。GUI の拡張、埋め込み、desktop が使えない時は、開く操作が `ValueError` で理由を返します。Linux の native GUI には対応していません。一覧の insert の `gui_open` と revision の差分で開閉を追えます。開閉状態は構成と YAML に含みません。insert の削除、plugin の restart、mixer の作り直し、stop、close で GUI を閉じます。
 

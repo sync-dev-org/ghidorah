@@ -15,7 +15,7 @@ ghidorah run mixer.yaml --interval-ms 1000
 
 `check` は、YAML の欄、値、参照、音の形式、bus の輪、出口の ch の重なりを検査します。この command は音声 device と network の port を開かず、音を流しません。検査の成功は、device の実際の ch 数との整合、exclusive mode での open、指定した port への bind を保証しません。
 
-`run` は、起動時に読み込んだ構成で mixer を開始し、Ctrl+C または停止 signal まで動かします。plugin の失敗、device の停止、network の出口の送信の失敗など、音の処理が続く失敗は、理由を標準エラーに示して動き続けます。音の処理が止まった時は、理由を示して終了 code 1 で終わります。`--interval-ms` は正の整数を受け、統計と level の表示の間隔を ms で指定します。既定の間隔は 1000 ms です。利用者が動いている構成を操作する時は、[library](mixer.md) または [遠隔の制御の application](control.md) を使います。
+`run` は、起動時に読み込んだ構成で mixer を開始し、Ctrl+C または停止 signal まで動かします。plugin の失敗、device の停止、network の出口の送信の失敗など、音の処理が続く失敗は、理由を標準エラーに示して動き続けます。plugin の失敗の理由は、`CLAP insert bus="main" name="effect": ` のように、strip または bus の名前と insert の名前で始まります。音の処理が止まった時は、理由を示して終了 code 1 で終わります。`--interval-ms` は正の整数を受け、統計と level の表示の間隔を ms で指定します。既定の間隔は 1000 ms です。利用者が動いている構成を操作する時は、[library](mixer.md) または [遠隔の制御の application](control.md) を使います。
 
 ## YAML の例
 

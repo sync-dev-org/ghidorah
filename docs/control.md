@@ -82,7 +82,9 @@ parameter の path は末尾に CLAP の parameter id を使い、一覧は `dis
 
 利用者は `/strips/<名前>/inserts/<名前>/gui` または `/buses/<名前>/inserts/<名前>/gui` に `PUT {"open": true}` を送り、native GUI を開きます。`false` は閉じる操作です。応答は insert の entity で、`gui_open` が開閉状態を示します。GET /parameters と WebSocket の parameters も、GUI の開閉を revision の変化として返します。GUI は server が動く Windows の desktop に insert ごとの window として開きます。GUI の拡張、埋め込み、desktop が使えない時 (Linux を含む) は 422 と理由を返します。ブラウザの insert の子の window は Open native GUI と Close native GUI、開閉状態、失敗の理由を示します。開閉状態は構成と YAML に書き出しません。
 
-REST の parameter と WebSocket の `parameters` の通知は、plugin の `default_value`、CLAP の flag の整数値 `clap_flags`、module の階層を表す `module`、現在値の文字列 `value_text`、`{"value": 数値, "text": 文字列}` の配列 `value_texts` を返します。`value` と `value_text` は同じ native snapshot の値です。文字列を得られない時は `value_text=null` とし、数値を保ちます。`value_texts` は、全整数値が 256 個以下の `STEPPED` の範囲で、文字列を得られた値だけを持ちます。連続値と大きな範囲は空の配列です。plugin が数値を変えずに属性や文字列を変えて rescan を求めた時も、同じ WebSocket の通知が変化した parameter を運びます。これらの欄は plugin の情報を表し、部品の種類を返しません。
+REST の parameter と WebSocket の `parameters` の通知は、既定の値を `default_value` で返します。strip、bus、send の組み込みの parameter では、構成でその欄を省いた時の値です。bool の parameter では 0 または 1 です。CLAP の parameter では、plugin が報告する既定の値です。ブラウザの fader、input gain、PAN、send の level、Delay の knob は、double-click でこの値に戻ります。
+
+REST の parameter と WebSocket の `parameters` の通知は、CLAP の flag の整数値 `clap_flags`、module の階層を表す `module`、現在値の文字列 `value_text`、`{"value": 数値, "text": 文字列}` の配列 `value_texts` を返します。`value` と `value_text` は同じ native snapshot の値です。文字列を得られない時は `value_text=null` とし、数値を保ちます。`value_texts` は、全整数値が 256 個以下の `STEPPED` の範囲で、文字列を得られた値だけを持ちます。連続値と大きな範囲は空の配列です。plugin が数値を変えずに属性や文字列を変えて rescan を求めた時も、同じ WebSocket の通知が変化した parameter を運びます。これらの欄は plugin の情報を表し、部品の種類を返しません。
 
 ブラウザは insert の順だけを変える時、`PATCH /configuration` の order 操作を使います。この操作は、編集画面を開いた時の state を復元せず、動作中の plugin の設定と処理の状態を保ちます。
 
@@ -266,7 +268,7 @@ External I/O は port の名前、種類、input / output の向きを示しま�
 
 各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と、device または network の出口の停止の理由を子の window に示します。停止中の列は I/O stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
 
-利用者は fader と knob を縦に drag し、矢印と Page Up / Page Down でも操作できます。Shift は細かい操作、double-click は 0 dB または PAN の中央へ戻します。画面は狭い時に列を横へ scroll し、別の program の REST による値と構成の変更にも従います。application は HTML、JavaScript、CSS を同じ server から配り、外部の CDN や JavaScript の build の準備を必要としません。
+利用者は fader と knob を縦に drag し、矢印と Page Up / Page Down でも操作できます。Shift は細かい操作、double-click は native の既定へ戻します。画面は狭い時に列を横へ scroll し、別の program の REST による値と構成の変更にも従います。application は HTML、JavaScript、CSS を同じ server から配り、外部の CDN や JavaScript の build の準備を必要としません。
 
 strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の時間で、既定は 0 ms です。REST の `/strips/<名前>/delay_ms` と `/buses/<名前>/delay_ms` は、一覧で得た path を使って読み書きします。WebSocket は受理した値の変化を知らせます。完全な JSON と YAML は同じ時間を含み、patch の省略は保持、reset は 0 ms への復帰です。
 
