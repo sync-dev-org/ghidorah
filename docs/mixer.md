@@ -746,7 +746,7 @@ StatisticsReader は port と向きごとに、missing_frames / late_packets の
 
 `capture_missing_frames` と `capture_missing_ms` は、録音 device が渡さなかった音の長さの増分です。`total_capture_missing_frames` と `total_capture_missing_ms` は累計です。入口の buffer 以下の欠けを 0 で埋めた場合も、この統計に加わります。読み取りの期限に間に合った 0 は mixer の音として処理され、`missing_frames` は増えません。録音 device の無音状態は、device が実際に渡した音で判定します。
 
-録音 device が渡さなかった音は、`capture loss` で始まる log の行にも出ます。`name` は入口の名前、`time_ns` は欠けが分かった callback の時刻、`missing_ms` は前の行からの欠けの長さ、`since_previous_callback_ms` はその callback と一つ前の callback の間隔です。間隔が普段より長い時は、音を読むのが遅れて device の buffer があふれた見込みです。普段と同じ時は、音が device か driver の側で失われた見込みです。短い間に欠けが続くと一行にまとまり、`time_ns` と `since_previous_callback_ms` は最後の欠けの値になります。
+録音 device が渡さなかった音は、`capture loss` で始まる log の行にも出ます。`name` は入口の名前、`time_ns` は欠けが分かった callback の時刻、`missing_ms` は前の行からの欠けの長さ、`since_previous_callback_ms` はその callback と一つ前の callback の間隔です。間隔が普段より長い時と、0 に近い時は、音を読むのが遅れて device の buffer があふれた見込みです。遅れの後は、溜まった音を続けて読むので、間隔が 0 に近くなる事があります。普段と同じ時は、音が device か driver の側で失われた見込みです。短い間に欠けが続くと一行にまとまり、`time_ns` と `since_previous_callback_ms` は最後の欠けの値になります。
 
 network の入口は、宣言した ch の数、sample rate、sample の形式、block の長さと違う packet を音に使いません。C は `ghidorah_protocol_receiver_format_mismatch_statistics`、`ghidorah_mixer_port_format_mismatch_statistics` または `ghidorah_statistics_reader_format_mismatch_read` で `ghidorah_protocol_format_mismatch_stats` を得ます。C++ と Python は受け手の統計、port の状態、統計の読みの `format_mismatch` に同じ値を返します。`packets` は受け手の現在の履歴の累計で、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。fragment と重複は datagram ごとに数え、不正な packet は数えません。C と C++ の `received` は不一致を受けるまで 0、Python は `None` です。network の入口以外では、累計と形式の数値は 0 です。
 
