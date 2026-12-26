@@ -664,6 +664,14 @@ int main() {
 
 `MixerConfig::from_yaml` / `from_file` と `config.to_yaml()` は資源を開かずに構成を検査します。`Mixer::from_yaml` / `from_file` と `Mixer(config)` は mixer を作り、port を開きます。`mixer.configuration()` と `mixer.to_yaml()` は受理済みの完全な構成を返します。
 
+OS や音声 device を clock にした mixer が動いている間、構成の読み出し (C ABI の `ghidorah_mixer_configuration` と `ghidorah_mixer_to_yaml`、C++ と Python の `configuration()` と `to_yaml()`、REST の `GET /configuration` と `GET /configuration.yaml`) は、受け付けた CLAP の parameter の値を全ての insert の plugin が受け取るのを待ってから、plugin の state を保存します。待つ時間は普通は次の block までで、全ての insert を合わせて最長 250 ms です。次の場合は、値が届いていない insert の、その時点の state を返します。
+
+- 250 ms の間に plugin が値を受け取れない時。`CLAP parameter delivery timed out` の log に、その insert の strip または bus の名前と insert の名前を一行で出します
+- insert が処理の開始に失敗している時と、plugin が restart を求めている時。この insert の値は待ちません
+- 待つ間に plugin が音の処理に失敗した時。この insert の値を待つのをやめます
+
+待つ間も音の処理は続きます。`clock: program` の mixer では、値を待たずに state を返します。
+
 ## 動いている構成を変える
 
 | 口 | 完全な構成を反映する操作 |
@@ -674,6 +682,8 @@ int main() {
 | REST | `PUT /configuration?allow_rebuild=false` |
 
 差分は C の `ghidorah_mixer_apply_patch`、C++ と Python の `mixer.apply_patch`、REST の `PATCH /configuration` で渡します。merge と reset は完全な構成と同じ struct を使います。merge は書かない値を保ち、reset は flag が 1 の値を既定へ戻します。reset に渡す値そのものは使いません。send の channels は、merge で省くと保持、空にすると接続なし、reset で指定すると native の既定の対応になります。
+
+差分に書かない CLAP の insert の state は、その時の plugin の state を保ちます。OS や音声 device を clock にした mixer が動いている間、native は、構造を変える差分と、許された作り直しの差分で、構成の読み出しと同じ条件で受け付けた parameter の値の受け渡しを待ってから state を取得し、変更を反映します。値だけを変える差分と、作り直しを許さずに拒否する差分では待ちません。完全な構成の書き込みは、渡された構成の state を使うので待ちません。
 
 差分が strip の layout を `multi-mono` に変え、同じ差分が pan を書かない時、native は pan を外し、ほかの設定を保ちます。`multi-mono` の strip に pan を書いた差分は拒否します。`multi-mono` から mono か stereo に変えた strip の pan は、既定の 0 です。
 

@@ -247,6 +247,8 @@ print(config.to_yaml())
 
 CLAP の parameter は `name` と path に十進文字列の parameter id を使い、`display_name` に表示名を返します。`writable=False` の出力の parameter は読むことができ、書く操作は拒否されます。`order` は plugin が列挙した順を示します。一覧は mixer が受け付けた値を返します。構成の読み出しと YAML の書き出しは保存時点の plugin state を返します。
 
+OS や音声 device を clock にした mixer が動いている間、`configuration()` と `to_yaml()` は、受け付けた parameter の値を全ての insert の plugin が受け取るのを待ってから state を保存します。待つ時間は普通は次の block までで、全ての insert を合わせて最長 250 ms です。250 ms の間に値を受け取れない insert がある時は、その時点の state を返し、insert の名前を `CLAP parameter delivery timed out` の log に出します。処理の開始に失敗した insert と restart を求めた insert の値は待たず、待つ間に音の処理に失敗した insert の値はそこで待つのをやめます。待つ間も音の処理は続きます。`clock: program` の mixer では、値を待たずに state を返します。
+
 `ParameterInfo.default_value` は、strip、bus、send の組み込みの parameter では、構成でその欄を省いた時の値です。bool の parameter では 0 または 1、send の ch の組の gain では、組の `gain_db` を省いた時の値で、同じ組を重ねて書いた時は重ねた全体の gain です。CLAP の parameter では、plugin が報告する既定の値です。plugin の parameter かどうかは、`default_value` の有無ではなく `entity_kind` で見分けます。
 
 `ParameterInfo` は、CLAP の flag をそのまま持つ `clap_flags`、`/` で階層を表す `module` を返します。`value_text` は同じ snapshot の `real_value` を表示する文字列で、plugin が変換できない時は `None` です。`value_texts` は `value` と `text` を持つ読み取り専用の `ParameterValueText` の list で、`STEPPED` の範囲の全整数値が 256 個以下なら、文字列を得られた値だけを持ちます。それを超える範囲と連続値には空の list を返し、現在値の文字列は別に返します。組み込みの parameter は `clap_flags=0`、`module=""`、`value_text=None` と空の list を返します。plugin が文字列や属性を変えて rescan を求めると、数値が同じでも `parameters(previous.revision)` に変化した parameter が現れます。
@@ -255,7 +257,9 @@ CLAP の parameter は `name` と path に十進文字列の parameter id を使
 
 `clock: program` を選んだ時に mixer が parameter を plugin へ渡す時期は、[program を clock にする](mixer.md#program-を-clock-にする) を参照してください。
 
-insert の設定を引き継いで mixer を作り直す場合、新しい instance は、mixer が作り直しの準備で取得した plugin の state を使います。その後に古い instance が受け取った値は、新しい instance に引き継がれません。処理待ちの値を残すには、`configuration()` や `to_yaml()` で保存する前、または作り直しを伴う変更を適用する前に、`process_program()` でその insert に 1 block 処理させてください。
+差分が、mixer の作り直しや `ahead_blocks` の変更などで insert を作り直す時、新しい instance は、mixer が変更の準備で取得した plugin の state を使います。OS や音声 device を clock にした mixer が動いている間、`apply_patch` は、構造を変える差分と、許された作り直しの差分で、`configuration()` と同じ条件で値の受け渡しを待ってから state を取得します。値だけを変える差分と、作り直しを許さずに拒否する差分では待ちません。`apply_configuration` は、渡された構成の state を使うので待ちません。
+
+mixer が state を取得した後に古い instance が受け取った値は、新しい instance に引き継がれません。`clock: program` の mixer で処理待ちの値を残すには、`configuration()` や `to_yaml()` で保存する前、または insert を作り直す変更を適用する前に、`process_program()` でその insert に 1 block 処理させてください。
 
 CLAP の insert を持つ mixer のアプリは、生成、start / stop、構成の変更、state の保存と復元、close、plugin の parameter と GUI の操作を program の main thread で行い、その loop から `mixer.check()` を周期的に呼びます。`check()` は plugin の main-thread callback、timer、POSIX の file descriptor の通知と Windows の window の message を処理します。例外が示す plugin の失敗の理由は、`CLAP insert bus="main" name="effect": ` のように、strip または bus の名前と insert の名前で始まります。ただし、insert か parameter を指定した操作で、指定した insert 自身が失敗した時は、理由だけを示します。状態の `failure_reason` も、理由だけを持ちます。plugin を持たない mixer の controller の操作は、どの thread からでも、一度に一つずつ行えます。
 

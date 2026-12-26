@@ -59,7 +59,7 @@ application の記録と native の library の記録は、process の標準エ�
 | POST | `/players/<port>/stop` | 一つの Player を止める |
 | POST | `/players/<port>/pause` | 一つの Player の位置を保って一時停止する |
 | POST | `/players/<port>/seek` | `position_frames` で file の中の位置を変える |
-| GET | `/generators`、`/generators/<port>/state` | 発生器の状態の一覧、または一つの状態を読む |
+| GET | `/generators`、`/generators/<port>/state` | 発生器の状態の一覧、または一つの状態を読む。鳴っている音の開始の時の設定を含む |
 | GET / PATCH | `/generators/<port>/settings` | 発生器の設定を読み、指定した欄を変える |
 | POST | `/generators/<port>/start`、`/generators/<port>/stop` | 発生器を開始または停止し、状態を返す |
 | GET | `/calibration` | 進行中または最後の測定と、位置ごとの伝わり方の有無を読む |
@@ -130,6 +130,8 @@ print(result["result"], accepted["fader_db"])
 
 JSON の PUT は allow_rebuild=false が既定です。native が作り直しを要すると判断した時は、server は HTTP 409 と `{"detail": "理由", "rebuild_required": true}` を返し、何も反映しません。利用者が音を止める事を許した時だけ、program は同じ body を allow_rebuild=true で送り直します。無効な設定と資源を開けない失敗は 422 と detail を返します。server はこの区別を native の専用の例外の型で判断し、診断文を照合しません。
 
+明示の構成の読み出し (`GET /configuration` と `GET /configuration.yaml`) は、plugin が state の保存に失敗した時に HTTP 500 を返し、`detail` で insert、plugin、失敗の理由を示します。ほかの native の操作の失敗も、この文書が別の status を定めていない口では 500 と `detail` を返します。ブラウザの Download YAML は、構成を読めない時に、この理由を page の題の横に示します。
+
 [位置の測定](#位置の測定)と競合した変更には、server が `calibration_id` を含む 409 を返します。program は応答の `detail` に従って、音が戻ってから変更を送り直します。
 
 server は構成を native に渡し、既定、正規化、検査と作り直しの判断を native に集めます。native は変更全体を反映するか拒否し、失敗した時は元の mixer を保ちます。port、sample rate、clock の変更も同じ判断に従い、資源を開けない失敗は作り直しへの自動的な切り替えを行いません。PATCH /configuration も同じ native の判断を使います。
@@ -197,7 +199,7 @@ program は `/ws` に接続します。各接続は native の level reader、st
 | parameters | generation、reset と、REST と同じ一覧の欄です。接続時と作り直し後の reset=true は全体、それ以外は native の revision からの変化です |
 | configuration | generation と、GET /configuration と同じ完全な configuration です |
 | levels | generation と、player / strip / send / bus / output の ch ごとの levels です |
-| generators | generation と、名前、鳴っているか、開始から mixer が進めた音の長さ、最後に止まった理由を持つ generators の配列です |
+| generators | generation と、名前、鳴っているか、開始から mixer が進めた音の長さ、最後に止まった理由、鳴っている音の開始の時の設定を持つ generators の配列です |
 | recorders | generation と、名前、録音状態、folder、停止理由、file、欠けを持つ recorders の配列です |
 | players | generation と、名前、再生状態、path、位置、停止理由、読み込みの欠けを持つ players の配列です。upload した file の状態は、元の file 名を source_name に持ちます |
 | statistics | generation、port と向きごとの状態、および port と CLAP insert ごとの増分と累計です |
@@ -260,11 +262,11 @@ device が停止前と違う ch の数で戻ると、`device.unavailable` は `t
 
 CLAP の plugin が main 以外の入力 (sidechain) を持つ時、insert の子の window は Sidechain inputs に、その入力を一つずつ示します ([sidechain の入力をつなぐ](#sidechain-の入力をつなぐ) を参照)。
 
-各列の + Send は送り先の bus と既定または明示的な ch の組を選びます。send の子の window は値と meter を示し、Edit send から接続と ch の組を編集できます。bus の出口の行は、出口の選択、ch の割り当て、取り外しと、超過数の表示の window を開きます。点灯した send / output の lamp は、接続や割り当てがある事を示します。
+各列の + Send は送り先の bus と既定または明示的な ch の組を選びます。send の子の window は値と meter を示し、Edit send から接続と ch の組を編集できます。bus の出口の行は、出口の選択、ch の割り当て、取り外しと、超過数の表示の window を開きます。この window は Apply が受け付けられた後も開いたままで、割り当てた出口の超過数を示し続けます。点灯した send / output の lamp は、接続や割り当てがある事を示します。
 
-External I/O は port の名前、種類、input / output の向きを示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受けます。Edit port は実際の受信番号を示し、device の ch 数を Observed channels と表示します。停止中の録音 device の ch 数は Port channels と表示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
+External I/O は port の名前、種類、input / output の向きを示します。開いている一覧は、別の program や別の画面が port を足す、変える、外すと、今の port を示します。Recorder は output だけを持ち、ch 数と directory を編集します。Player は input だけを持ち、ch 数だけを編集します。generator は input だけを持ち、波形、音量と、選んだ波形の設定を編集します。空の欄は native の既定を使います。利用者は Add port または Edit port の一つの window で port の宣言を設定し、Remove port で宣言を外します。device の input は Input clock group を受けます。Edit port は実際の受信番号を示し、device の ch 数を Observed channels と表示します。停止中の録音 device の ch 数は Port channels と表示します。Mixer settings は sample rate と clock を変え、network の出す側の rate も同じ構成で揃えます。
 
-ブラウザは完全な構成を読んで編集した値を PUT します。Mixer settings で sample rate を変えた時は、sample rate、clock と network の出す側の rate だけを PATCH で送ります。strip、bus、insert、send、port、mixer の設定を編集する window は、開く時に server から今の構成を読み、読めない時は window の中に理由を示します。この window では、Apply の時に今の構成を読み直し、編集する欄が window を開いた後に変わった場合や対象が無くなった場合は、書き込まずに理由を示します。欄が変わった場合は window を開き直して今の値から編集できます。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示します。利用者が許した時は今の構成を読み直し、編集する欄を再び比較して、受け付けられる場合は今の構成に編集を当て直した値を true で送ります。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
+ブラウザは完全な構成を読んで編集した値を PUT します。Mixer settings で sample rate を変えた時は、sample rate、clock と network の出す側の rate だけを PATCH で送ります。strip、bus、bus の出口、insert、send、port、mixer の設定を編集する window は、開く時に server から今の構成を読み、読めない時は window の中に理由を示します。この window では、Apply の時に今の構成を読み直し、編集する欄が window を開いた後に変わった場合や対象が無くなった場合は、書き込まずに理由を示します。欄が変わった場合は window を開き直して今の値から編集できます。作り直しを要する 409 を受けた時だけ、ブラウザは音が止まる事を示します。利用者が許した時は今の構成を読み直し、編集する欄を再び比較して、受け付けられる場合は今の構成に編集を当て直した値を true で送ります。利用者が断った時と、native が拒否した時は、画面は元の構成と理由を保ちます。Download YAML は構成を保存し、Load YAML は file または貼り付けた文書を読み、必要な作り直しで音が止まる事を反映前に示します。
 
 各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と、device または network の出口の停止の理由を子の window に示します。停止中の列は I/O stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
 
@@ -465,7 +467,7 @@ application は ZIP に入れる file を一つずつ開き、その名前が開
 
 `POST /generators/tone/start` の body に `{"limit_seconds":3.5}` を渡すと、開始から mixer が進める音の長さを最大 3.5 秒に制限します。body または `limit_seconds` を省くと上限を指定せずに開始します。`POST /generators/tone/stop` は body を省けます。発生器は短い fade を掛けて停止します。
 
-開始と停止の応答、および `GET /generators/tone/state` は `name`、`playing`、`elapsed_seconds`、`reason` を返します。`elapsed_seconds` は開始から mixer が進めた音の長さを秒で示し、停止後は終了時の値を保ちます。`reason` は最後の停止理由で、`none`、`stopped`、`sweep_finished`、`time_limit`、`configuration_changed` のいずれかです。URL の port 名は percent encode してください。
+開始と停止の応答、および `GET /generators/tone/state` は `name`、`playing`、`elapsed_seconds`、`reason`、`settings` を返します。`elapsed_seconds` は開始から mixer が進めた音の長さを秒で示し、停止後は終了時の値を保ちます。`settings` は、鳴っている間、その音を開始した時に有効だった設定の全部を、`/generators/tone/settings` と同じ形で持ちます。鳴っていない時は `null` です。音量と、鳴っている正弦波の周波数は、開始の後に変わっている場合があります。`reason` は最後の停止理由で、`none`、`stopped`、`sweep_finished`、`time_limit`、`configuration_changed` のいずれかです。URL の port 名は percent encode してください。
 
 mixer の音の進行が中断すると経過時間も止まり、再開すると残りの長さだけ鳴ります。中断中に停止を指示すると、再開後に fade が終わるまで `playing` は `true` のままです。発生器は発生中の開始を拒否します。停止後に開始を受けると、発生器は前の音の末尾を出してから新しい音を出します。短い音を続けて開始し、二つ前の音が残っている場合も、発生器は開始を拒否します。
 
@@ -483,10 +485,7 @@ mixer の音の進行が中断すると経過時間も止まり、再開する�
 
 利用者は knob と fader を縦に drag するか矢印 key で動かし、double-click で native の既定に戻します。値の表示を double-click すると、同じ単位のまま数値を入力でき、Enter で反映、Escape で取り消します。knob と fader の目盛りの外の値も、数値の入力で指定できます。受け付ける範囲は server が判断します。server が拒否した時は、列は元の値に戻り、理由を示します。
 
-鳴っている間、列は設定ごとに、変更がいつ効くかを示します。`Live` の付いた音量と、鳴っている正弦波の周波数は、変えるとすぐ音に移ります。`Next start` の付いた設定は、次の開始から使われます。鳴り始めた後に変えた設定では、`Next start` が琥珀色に灯ります。この時、鳴っている波形は琥珀色、次に使う波形は水色で示します。画面は、鳴っている事を WebSocket の通知で初めて知った時の設定を、鳴っている音の設定とみなして示します。server の状態は鳴っている音の種類を返さないためです。次の時は、鳴っている波形、`Live`、`Next start` の表示が、その音が止まるまで実際と違う場合があります。
-
-- 音が鳴り始めた後に設定が変わり、その後に画面を開いたか、接続し直した時
-- 開始と設定の変更が、一つの通知の間隔 (既定は 100 ms) の間に続けて行われた時。つないだままの画面でも起きます
+鳴っている間、列は設定ごとに、変更がいつ効くかを示します。`Live` の付いた音量と、鳴っている正弦波の周波数は、変えるとすぐ音に移ります。`Next start` の付いた設定は、次の開始から使われます。鳴り始めた後に変えた設定では、`Next start` が琥珀色に灯ります。この時、鳴っている波形は琥珀色、次に使う波形は水色で示します。画面は、発生器の状態の `settings` を今の設定と比べて、鳴っている波形と印を示します。音を開始した program や、画面を開いた時によらず、同じ表示になります。
 
 発生器が一つでも鳴っている間は、卓の上端に `Signal on` と発生器の名前が灯ります。利用者がこれを押すと、画面はその列まで scroll します。列は、別の program が変えた設定、開始、停止にも追従します。発生器の音の大きさは、発生器を受ける strip の meter で確かめます。
 
