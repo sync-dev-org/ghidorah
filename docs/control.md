@@ -303,7 +303,7 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 専用の画面の上側の表示は、次の二つを示します。
 
 - Speaker は、plugin の Reference level (`0x10000`) を −120〜0 dBFS の目盛りに示します。Reference level は、sidechain の入力に届いた speaker の音の RMS です。目盛りの上の線は、expander が働き始める大きさ (Threshold − Reference offset、既定では −42 dBFS) を示します。Ratio が 1 より大きい間、画面はその線より大きい範囲に斜線を引きます。
-- Mics は、plugin の `0x20000 + j` と `0x30000 + j` の parameter にある mic の番号 j ごとに一つの枠を示します。画面は、枠の数を ch の数で決め打ちせず、plugin の一覧から決めます。各枠の lamp は、plugin が speaker から mic までの遅れを確かめた後に点きます。消えた lamp は、echo が残っている事を意味しません。各枠の琥珀色の bar は、expander が音を下げている量を、0 dB から下へ伸びる 0〜48 dB の目盛りで示し、bar の下に数値を示します。見出しは、遅れを確かめた mic の数を示します。
+- Mics は、plugin の `0x20000 + j` と `0x30000 + j` の parameter にある mic の番号 j ごとに一つの枠を示します。画面は、枠の数を ch の数で決め打ちせず、plugin の一覧から決めます。各枠の lamp は、plugin が speaker から mic までの遅れを確かめた後に点きます。点いた lamp は、plugin が最後に初期化された後に、遅れを一度でも確かめた事を表します。今も echo が除けている事や、確かめた後に配線などの音の経路が変わっていない事は表しません。消えた lamp は、echo が残っている事を意味しません。各枠の琥珀色の bar は、expander が音を下げている量を、0 dB から下へ伸びる 0〜48 dB の目盛りで示し、bar の下に数値を示します。見出しは、遅れを確かめた mic の数を示します。
 
 専用の画面は、入力と出力の大きさの差を示しません。その差は話者の声と部屋の雑音を含み、利用者が echo の減った量と読み違えるためです。
 
