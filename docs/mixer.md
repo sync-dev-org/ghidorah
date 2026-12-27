@@ -385,6 +385,8 @@ inserts:
 
 native は state 拡張の無い plugin と、main の入出力の ch 数を strip / bus に合わせられない plugin を拒否します。
 
+Windows では、mixer は plugin が必要とする DLL を `.clap` ファイルと同じディレクトリでも探します。
+
 利用者が path を省くと、mixer は標準の CLAP directory と `CLAP_PATH` から id を探し、選んだ絶対 path を受理した構成に残します。同じ id が複数の file にあれば、mixer は候補の path とともに構成を拒否します。資源を開かない `check` と構成の parse は plugin を読み込まず、file、id、入出力の整合は mixer の生成と構成変更で検査します。
 
 parameter の `name` と path の末尾は CLAP の parameter id の十進文字列です。一覧は `display_name`、範囲、`writable` と plugin の列挙順を示す `order` を持ちます。書けない出力の parameter も同じ一覧で読めます。一覧は mixer が受け付けた値を返します。plugin が自分で値を変えた時は、その値を受け付けた値として返します。
