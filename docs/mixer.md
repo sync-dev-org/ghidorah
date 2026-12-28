@@ -476,6 +476,10 @@ static bool same_capture_endpoint(const clap_host_t *host) {
 
 複数の録音 ch が混ざるなど、録音元が一つに定まらない時、`get()` は「分からない」ことを `false` で示します。Player、network の入口、試験の音の発生器、program の port から来た ch と、key 入力でも `false` を返します。`false` の時は書き込み先の値が変わりません。残った値を使ったり、録音元が分からない二つの ch を同じ録音 endpoint の組に入れたりしないでください。
 
+`endpoint_id` で指定した録音 device を mixer の作成時に開けない場合も、plugin はその port の各 ch の録音元を読めます。無音の間も、同じ device が復帰した後も、二つの拡張がそれぞれ返す識別は変わりません。
+
+指定した endpoint が一覧にない場合、host は録音と再生を合わせた一覧から backend を調べます。backend が一つに決まれば、host はその backend と指定した ID から識別を求めます。一覧が空の時や、複数の backend がある時は、どちらの拡張の `get()` も `false` を返します。
+
 名前で指定した録音 device が停止し、host が同じ名前の別の録音 endpoint を開き直した場合、buffer に残った元の録音だけを使う block は元の識別を保ちます。新しい録音を初めて使う block からは、録音が無音でも、その port の ch の録音元は分からなくなります。mixer を作り直すか、構成の変更でその port を開き直すまで、この扱いが続きます。
 
 構成の変更や YAML の読み込みで録音元が変わると、plugin は新しい音の最初の block から新しい値を読みます。それより前の block では前の値を読みます。`ahead_blocks` で先行して処理する場合も、値は処理中の block に対応します。host は拒否した構成を値に反映しません。
