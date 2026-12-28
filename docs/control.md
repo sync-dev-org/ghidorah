@@ -270,7 +270,7 @@ External I/O は port の名前、種類、input / output の向きを示しま�
 
 各列の Stats は前の読みの後の増分と累計を分け、揺れを吸収できる幅と、device または network の出口の停止の理由を子の window に示します。停止中の列は I/O stopped を示し、復帰すると表示を消します。meter は RMS、peak と保持した peak を示します。device の出力 ch 数は状態から描きます。
 
-利用者は fader と knob を縦に drag し、矢印と Page Up / Page Down でも操作できます。Shift は細かい操作、double-click は native の既定へ戻します。画面は狭い時に列を横へ scroll し、別の program の REST による値と構成の変更にも従います。構成の変更で列が増減しても、keyboard で操作している部品の focus は残り、閉じた window の focus は、その window を開いた button へ戻ります。その時に打っている途中の数値は、送らずに捨てます。application は HTML、JavaScript、CSS を同じ server から配り、外部の CDN や JavaScript の build の準備を必要としません。
+利用者は fader と knob を縦に drag し、矢印と Page Up / Page Down でも操作できます。Shift は細かい操作、double-click は native の既定へ戻します。画面は狭い時に列を横へ scroll し、別の program の REST による値と構成の変更にも従います。構成の変更で列が増減しても、keyboard で操作している部品の focus は残り、閉じた window の focus は、その window を開いた button へ戻ります。その時に打っている途中の数値は、送らずに捨てます。開いている insert や send の window は scroll の位置を保ちます。window の中で数値を打っている途中だった時と、操作していた部品が無くなった時は、focus が window の見出しへ移ります。見出しでは、続けて打った数字と Enter は何もせず、Tab で部品へ進め、Escape で window が閉じます。application は HTML、JavaScript、CSS を同じ server から配り、外部の CDN や JavaScript の build の準備を必要としません。
 
 strip と bus の `delay_ms` は、全ての ch に共通する 0〜3000 ms の時間で、既定は 0 ms です。REST の `/strips/<名前>/delay_ms` と `/buses/<名前>/delay_ms` は、一覧で得た path を使って読み書きします。WebSocket は受理した値の変化を知らせます。完全な JSON と YAML は同じ時間を含み、patch の省略は保持、reset は 0 ms への復帰です。
 
