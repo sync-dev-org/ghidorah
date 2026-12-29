@@ -426,11 +426,14 @@ buses:
       - name: aec
         kind: clap
         plugin_id: dev.sync.ghidorah-aec
+        ahead_blocks: 8
         keys:
           - {from: {bus: tv}, port_id: 1}
 ```
 
 この例の `speaker` は、speaker の device へ出す port の名前です。`mics` に集めた 4 ch の mic の音が main の入力に入り、speaker へ出す `tv` の音が sidechain の入力に入ります。エコー除去では、speaker から実際に鳴る音をすべて足し合わせた bus を送り元に選んでください。一部の音だけを渡すと、plugin は残りの音の echo を見分けられません。ghidorah-aec の sidechain の入力は mono なので、`tv` も 1 ch にします。
+
+`ahead_blocks: 8` は、ghidorah-aec を先行して動かす指定です。ghidorah の block は 4 ms で、ghidorah-aec は 16 ms ごとにまとめて計算するので、先行しないと計算が block の期限に間に合わず、音が途切れる事があります。8 block の先行は、plugin 自身の遅れとは別に、`mics` の音を 32 ms 遅らせます。
 
 - `from` は `strip` か `bus` のどちらか一つを持ちます。送り元の音は、送り元の send と同じ位置から取り出します。送り元の音の行き先は変わりません
 - `port_id` は plugin が決めた入力 port の id です。一覧の insert の `audio_inputs` は、main 以外の入力の id、名前、ch の数を返します。一つの入力につなげる送り元は一つです

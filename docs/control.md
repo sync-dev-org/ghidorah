@@ -311,7 +311,13 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 
 専用の画面は、入力と出力の大きさの差を示しません。その差は話者の声と部屋の雑音を含み、利用者が echo の減った量と読み違えるためです。
 
-専用の画面は、設定を Input (Input gain) と Expander の二つのまとまりに分けます。Expander のまとまりは Ratio を先頭に置き、Trigger (Threshold、Reference offset、Reference hold) と Response (Knee、Attack、Release、Hold) を続けます。Ratio が既定の 1 の時、expander は音を変えません。この時、画面は expander の lamp を消し、Trigger と Response の設定を暗く示し、開始の線を点線にし、Ratio を 1 より大きくすると残りの expander の設定が効く事を文で示します。利用者は、暗く示した設定も操作できます。9 個の設定は汎用の画面と同じ部品を使います。つまみは一覧で得た parameter の path に値を書き、利用者が plugin の表示の文字を double click すると、その場で文字を入力できます。設定の欄は、汎用の画面と同じく plugin の表示の文字を示します。画面が自分で示す数値 (Speaker の大きさ、expander が働き始める大きさ、mic ごとの下げている量) は、小数点以下 3 桁に丸めます。利用者が子の window を狭めると、mic の枠と設定のまとまりは折り返して並びます。
+専用の画面は、つまみの設定を Input (Input gain) と Expander の二つのまとまりに分けます。Expander のまとまりは Ratio を先頭に置き、Trigger (Threshold、Reference offset、Reference hold) と Response (Knee、Attack、Release、Hold) を続けます。Ratio が既定の 1 の時、expander は音を変えません。この時、画面は expander の lamp を消し、Trigger と Response の設定を暗く示し、開始の線を点線にし、Ratio を 1 より大きくすると残りの expander の設定が効く事を文で示します。利用者は、暗く示した設定も操作できます。この 9 個の設定は汎用の画面と同じ部品を使います。つまみは一覧で得た parameter の path に値を書き、利用者が plugin の表示の文字を double click すると、その場で文字を入力できます。設定の欄は、汎用の画面と同じく plugin の表示の文字を示します。画面が自分で示す数値 (Speaker の大きさ、expander が働き始める大きさ、mic ごとの下げている量) は、小数点以下 3 桁に丸めます。利用者が子の window を狭めると、mic の枠と設定のまとまりは折り返して並びます。
+
+ghidorah-aec v0.3.0 以降では、設定の最後の Compute device で、計算の装置を選べます。画面は、plugin が Compute device (`0x1009`) の各値に付けた名前 (CPU、Integrated GPU) を button に示します。利用者が button を押すと画面がその値を書き、plugin の今の値の button が押された形になります。この parameter を持たない版では、画面は button も案内も示しません。
+
+装置を変えると plugin が始め直され、使えるようになるまで、その insert を通る音が止まります。Integrated GPU を初めて選んだ時は、十秒ほど掛かる事があり、その間に動かした fader などのほかの操作は、plugin が始まった後に反映されます。Integrated GPU を使えるのは、対応する内蔵 GPU を持つ Windows だけです。Linux で選ぶと、plugin は始まりません。選んだ装置で plugin を始められない時は、音が止まったままになり、理由が Compute device のすぐ下に出ます。音が戻らない時は、CPU を選びます。CPU を選び直して音を戻せるのは v0.3.1 からで、v0.3.0 では、その後に mixer を作り直す必要があります。
+
+子の window の上側に示す Ahead blocks が 0 の時は、計算が期限に間に合わず、音が途切れる事があります。[mixer の設定例](mixer.md#sidechain-の入力に別の音をつなぐ)のとおり、insert の編集で Ahead blocks を 8 にしてください。
 
 ### ghidorah-spatial の専用の画面
 
