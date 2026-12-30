@@ -317,7 +317,7 @@ ghidorah-aec v0.3.0 以降では、設定の最後の Compute device で、計�
 
 装置を変えると plugin が始め直され、使えるようになるまで、その insert を通る音が止まります。ghidorah-aec v0.3.0 と v0.3.1 では、Integrated GPU を初めて選んだ時に、十秒ほど掛かる事があります。plugin が始まるまでの間に動かした fader などのほかの操作は、plugin が始まった後に反映されます。Integrated GPU を使えるのは、対応する内蔵 GPU を持つ Windows だけです。Linux で選ぶと、plugin は始まりません。選んだ装置で plugin を始められない時は、音が止まったままになり、理由が Compute device のすぐ下に出ます。音が戻らない時は、CPU を選びます。CPU を選び直して音を戻せるのは v0.3.1 からで、v0.3.0 では、その後に mixer を作り直す必要があります。
 
-子の window の上側に示す Ahead blocks が 0 の時は、計算が期限に間に合わず、音が途切れる事があります。[mixer の設定例](mixer.md#sidechain-の入力に別の音をつなぐ)のとおり、insert の編集で Ahead blocks を 8 にしてください。
+子の window の上側に示す Ahead blocks が足りない時は、計算が期限に間に合わず、音が途切れる事があります。insert の編集で、CPU で計算する時は Ahead blocks を 8 (32 ms) に、Integrated GPU で計算する時は 16 (64 ms) にしてください。その分だけ音が遅れます。理由と YAML の書き方は [mixer の設定例](mixer.md#sidechain-の入力に別の音をつなぐ)にあります。
 
 ### ghidorah-spatial の専用の画面
 
