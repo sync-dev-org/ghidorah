@@ -775,6 +775,8 @@ network の入口は、宣言した ch の数、sample rate、sample の形式�
 
 native の library は、device の停止と復帰、network の入口の port を開き直せない事と復帰、network の出口の送信の失敗と復帰、録音 device が渡さなかった音、入口の音の途切れ、CLAP の先行処理の失敗などの記録 (log) を、process の標準エラーに一行ずつ出します。Python の `contextlib.redirect_stderr` と `sys.stderr` の差し替えは、この出力に効きません。記録を file に残す時は、process の標準エラーを file に向けて起動します (`python -m ghidorah_control mixer.yaml 2> ghidorah.log` など)。Windows の `pythonw.exe` は標準エラーを持たないので、`python.exe` を window なしで起動し、標準エラーに file を渡します。
 
+CLAP の plugin が渡した文は `CLAP plugin log bus="main" name="effect" severity=error message="Device unavailable"` の形で出ます。strip に置いた insert では `strip="voice"` のように表示します。文が長い時は UTF-8 の文字の境目で切り、改行や制御文字を空白に置き換えます。受けきれなかった文の数は `CLAP plugin log records dropped bus="main" name="effect" count=23` の形でまとめて出ます。plugin の初期化、state の復元、activate、音の処理の開始に失敗した時は、その段で同じ plugin が渡した `error` と `fatal` の文を失敗の理由に添えます。
+
 device が停止前と違う ch の数で戻ると、その device は mixer を作り直すまで止まったままです。名前、停止前と復帰時の ch の数、作り直す必要を、状態の理由と log に示します。ch の数が元に戻っても自動で復帰させません。録音の音は 0、再生へ渡す音は捨て、他の strip と bus の音は処理し続けます。
 
 statistics と level の reader は、どの thread からでも、controller の操作や音の処理と並行に読めます。利用者は一つの reader の読みを直列に行います。mixer の破棄後の statistics の読みは理由付きで拒否されます。利用者が取得済みの構成、snapshot、測定値は、その後も自分の値を保ちます。
