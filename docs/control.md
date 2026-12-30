@@ -315,7 +315,7 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 
 ghidorah-aec v0.3.0 以降では、設定の最後の Compute device で、計算の装置を選べます。画面は、plugin が Compute device (`0x1009`) の各値に付けた名前 (CPU、Integrated GPU) を button に示します。利用者が button を押すと画面がその値を書き、plugin の今の値の button が押された形になります。この parameter を持たない版では、画面は button も案内も示しません。
 
-装置を変えると plugin が始め直され、使えるようになるまで、その insert を通る音が止まります。Integrated GPU を初めて選んだ時は、十秒ほど掛かる事があり、その間に動かした fader などのほかの操作は、plugin が始まった後に反映されます。Integrated GPU を使えるのは、対応する内蔵 GPU を持つ Windows だけです。Linux で選ぶと、plugin は始まりません。選んだ装置で plugin を始められない時は、音が止まったままになり、理由が Compute device のすぐ下に出ます。音が戻らない時は、CPU を選びます。CPU を選び直して音を戻せるのは v0.3.1 からで、v0.3.0 では、その後に mixer を作り直す必要があります。
+装置を変えると plugin が始め直され、使えるようになるまで、その insert を通る音が止まります。ghidorah-aec v0.3.0 と v0.3.1 では、Integrated GPU を初めて選んだ時に、十秒ほど掛かる事があります。plugin が始まるまでの間に動かした fader などのほかの操作は、plugin が始まった後に反映されます。Integrated GPU を使えるのは、対応する内蔵 GPU を持つ Windows だけです。Linux で選ぶと、plugin は始まりません。選んだ装置で plugin を始められない時は、音が止まったままになり、理由が Compute device のすぐ下に出ます。音が戻らない時は、CPU を選びます。CPU を選び直して音を戻せるのは v0.3.1 からで、v0.3.0 では、その後に mixer を作り直す必要があります。
 
 子の window の上側に示す Ahead blocks が 0 の時は、計算が期限に間に合わず、音が途切れる事があります。[mixer の設定例](mixer.md#sidechain-の入力に別の音をつなぐ)のとおり、insert の編集で Ahead blocks を 8 にしてください。
 
