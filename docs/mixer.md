@@ -405,6 +405,8 @@ CLAP の insert は `ahead_blocks` に 0〜250 の整数を指定でき、既定
 
 CLAP の insert を持つ mixer のアプリは、mixer の生成、構成変更、state の保存と復元、破棄、plugin の parameter の操作を program の main thread で行います。アプリは同じ thread の loop から `ghidorah_mixer_check` / C++ の `Mixer::check()` を呼び、plugin の main-thread callback、timer、POSIX の file descriptor の通知を処理します。例外と error の文が示す plugin の失敗の理由は、`CLAP insert bus="main" name="effect": ` のように、strip または bus の名前と insert の名前で始まります。ただし、insert か parameter を指定した操作で、指定した insert 自身が失敗した時は、理由だけを示します。状態の `failure_reason` も、理由だけを持ちます。plugin を持たない mixer の controller の操作は、どの thread からでも、一度に一つずつ行えます。
 
+動作中の mixer では、アプリは別の一つの thread から、`set_parameter` で strip、bus、既存の send の内蔵の値を書き、試験の音の発生器の設定変更、開始、停止、Recorder の録り始め、切り替え、停止、Player の再生開始、一時停止、seek、停止を行えます。`update_strip`、`update_bus`、`update_eq`、`update_dynamics` も同じ thread で使えます。アプリはこれらの操作を一度に一つずつ行い、`check`、plugin の parameter の書き込み、state の保存（構成の読み出しと YAML の書き出しを含む）、plugin の native GUI の開閉と並行して呼べます。mixer の生成、開始、停止、構成の変更、破棄とは重ねないでください。Player の seek は plugin の処理を行いません。plugin の再起動やエラーの確認には main thread で `check` を呼んでください。insert の値の操作、`set_parameter_text`、send の入れ替えは引き続き main thread で行います。
+
 C ABI の `ghidorah_insert_config.clap` は `ghidorah_clap_settings` を指します。利用者は `path`、`plugin_id`、`state` と `state_size`、各 `has_*` を渡します。C++ の `Insert.clap` は `ClapSettings` を持ちます。どちらも同じ構成と差分の省略、reset、削除の決まりを使います。
 
 利用者は `ghidorah_mixer_set_parameter_text(mixer, path, text)` で、CLAP の plugin の表示と同じ単位の文字を書けます。plugin の `text_to_value` が文字を数値に変換し、native は `ghidorah_mixer_set_parameter` と同じ検査と反映を行います。変換を持たない parameter、変換できない文字、範囲を外れる変換結果は、値を変えずに `ghidorah_last_error()` で理由を返します。C++ の口は `Mixer::set_parameter_text(path, text)` です。どちらも plugin の main thread で呼びます。

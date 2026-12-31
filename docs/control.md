@@ -88,7 +88,9 @@ REST の parameter と WebSocket の `parameters` の通知は、CLAP の flag �
 
 ブラウザは insert の順だけを変える時、`PATCH /configuration` の order 操作を使います。この操作は、編集画面を開いた時の state を復元せず、動作中の plugin の設定と処理の状態を保ちます。
 
-遠隔の制御の application は、mixer を専用の thread で動かします。この thread は、mixer の生成、開始と停止、構成の読み出しと変更、parameter の書き込み、native GUI の開閉、破棄を行い、同じ thread の loop から `check()` を周期的に呼びます。CLAP の insert を使う時は、この thread が CLAP の main thread です。HTTP と WebSocket の受信、JSON の変換、送信は、別の thread で動く ASGI の loop が行います。ASGI の loop は、mixer を変える要求と構成を読み出す要求を、専用の thread に渡します。
+専用の thread が mixer の生成、開始と停止、構成の読み出しと変更、plugin の parameter の書き込み、native GUI の開閉、破棄を行い、同じ loop から `check()` を周期的に呼びます。CLAP の insert を使う時は、この thread が CLAP の main thread です。plugin の操作と明示の構成の読み出しは、先に始まった plugin の仕事が終わるまで待つことがあります。
+
+application は、strip と bus の入力の gain、fader、mute、PAN、内蔵の処理の値、既にある send の gain (ch の組ごとを含む)、試験の音の発生器の設定変更、開始、停止、Recorder の録り始め、切り替え、停止、Player の再生開始、一時停止、seek、停止を、別の一つの thread で順に受けます。これらの操作は、plugin の callback、restart、native GUI の開閉中、state の保存中にも使えます。Player の操作は file の処理を待つ事があります。parameter の PUT はその操作で受け付けた値を返します。構成の変更や mixer の作り直しが始まっている時は、その終了後に操作を反映します。位置の測定中は、測定のための操作の制限が働きます。HTTP と WebSocket の受信、JSON の変換、送信は ASGI の loop が行います。
 
 CLAP の insert の `ahead_blocks` は 0〜250 の整数で、既定は 0 です。1 以上では plugin が別の thread で処理され、指定した数の block 分だけ遅延が増えます。構成の GET、PUT、PATCH と YAML はこの値を保ち、PATCH の省略は現在値を保ち、reset は 0 に戻します。ブラウザの insert 編集は Ahead blocks で値を変え、insert の子の window は N と合計の遅延を示します。一覧の `latency_frames` は、この遅延と plugin が報告する遅延を含みます。
 
@@ -203,14 +205,19 @@ program は `/ws` に接続します。各接続は native の level reader、st
 | recorders | generation と、名前、録音状態、folder、停止理由、file、欠けを持つ recorders の配列です |
 | players | generation と、名前、再生状態、path、位置、停止理由、読み込みの欠けを持つ players の配列です。upload した file の状態は、元の file 名を source_name に持ちます |
 | statistics | generation、port と向きごとの状態、および port と CLAP insert ごとの増分と累計です |
+| busy | busy が true の間、plugin の設定と構成の操作は、mixer の専用の thread が続けている仕事の終わりを待ちます。generation は持ちません |
 
 受け手は parameters の removed=true の行を一覧から外します。同じ値の複数の変更は最新値にまとまる場合があります。作り直し後は generation が変わり、接続は全体の一覧と新しい運転の level を受けます。同じ構成の書き戻しは generation と reader を保ちます。
+
+application は、専用の thread が plugin の処理や構成の変更を 1 秒を超えて続け、次の操作へ進めない時に、`{"type":"busy","busy":true}` を全ての接続へ送ります。その仕事が、成功でも失敗でも終わると `{"type":"busy","busy":false}` を送ります。途中で接続した program には、接続した時に `true` を送ります。接続した時に待ちが無ければ、`busy` は届きません。この知らせは、ほかの type の message が届かない構成の変更の間も届きます。短い仕事が切れ目なく並び、合わせて 1 秒を超えた時も `true` を送ります。知らせは仕事の種類、plugin の名前、残りの時間を示しません。ブラウザは `true` の間、卓の上端と開いている子の window の下端に `A plugin or configuration is busy. Changes to them will wait.` と示し、接続が切れた時はこの表示を消します。卓を下へ scroll している間、卓の上端の知らせ (接続の切断、待ち、失敗) は画面の上端に留まり、操作中の部品がそこにある時は下端に出ます。
 
 application は全接続で構成の保存を共有します。CLAP の host は、再走査中に parameter の属性を取得できない間も、plugin が求めた flush を行います。process または flush が正常に終わると、host は出力された parameter がその時点で読み取り専用と分かる場合を除いて、state の保存を求めます。前と同じ値を出力した場合や、書き込みの権限がまだ分からない場合も保存を求めます。
 
 停止中の plugin が flush で値を出力し、その flush が終わる前に同じ parameter の参照を消すよう求めた場合も、host は出力を捨てる前に同じ条件で保存を判断します。host は後で属性や値を読み直した時や参照を消した時に、同じ出力について再び保存を求めません。表示の文字だけが変わった時や、出力がないまま参照を消した時も、host は保存を求めません。`check()` は複数の保存の要求を一回にまとめます。application は同じ generation で前に送った構成と同じ内容なら再送を省きます。
 
-application は構成の保存に失敗すると、次の処理で保存を試し直します。構成と一覧が揃うまでは、現在の generation で最後の構造変更を受け取った接続だけが計測の値を受け続けます。その接続が途中の値の変更を受け取っていなくても同じです。application は構造を切り替えている間と、新しい構造を初めて公開するまでは、どの接続についても計測を読む位置を進めません。
+application は新しい構造の最初の `parameters` と、その構造を持つ `configuration` を、同じ poll で接続ごとに送ります。port や send を切り替えている間と、新しい構造を初めて保存するまでは、その構造を受け取っていない接続の計測を読む位置を進めません。その接続は、新しい構造と一緒に、待っていた間の計測を受け取ります。
+
+構造を一度公開すると、次の保存が長引く時も、失敗が続く時も、各接続に strip、bus、send、内蔵の処理、plugin の値の変更を `parameters` で知らせ、計測の値を送ります。新しい接続と、構造の変更を受け損ねた接続は、公開済みの構成と今の一覧を一緒に受け取ります。利用者が保存中に fader を動かしても、application は保存を終えた構成を公開し、後の変更を次の保存に反映します。構成の保存に失敗した時は、次の処理で保存を試し直します。
 
 ブラウザ内で次の JavaScript を実行すると、program は同じ server の message を受け取れます。
 
