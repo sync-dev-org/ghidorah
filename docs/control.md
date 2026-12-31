@@ -311,7 +311,9 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 
 専用の画面は、入力と出力の大きさの差を示しません。その差は話者の声と部屋の雑音を含み、利用者が echo の減った量と読み違えるためです。
 
-専用の画面は、つまみの設定を Input (Input gain) と Expander の二つのまとまりに分けます。Expander のまとまりは Ratio を先頭に置き、Trigger (Threshold、Reference offset、Reference hold) と Response (Knee、Attack、Release、Hold) を続けます。Ratio が既定の 1 の時、expander は音を変えません。この時、画面は expander の lamp を消し、Trigger と Response の設定を暗く示し、開始の線を点線にし、Ratio を 1 より大きくすると残りの expander の設定が効く事を文で示します。利用者は、暗く示した設定も操作できます。この 9 個の設定は汎用の画面と同じ部品を使います。つまみは一覧で得た parameter の path に値を書き、利用者が plugin の表示の文字を double click すると、その場で文字を入力できます。設定の欄は、汎用の画面と同じく plugin の表示の文字を示します。画面が自分で示す数値 (Speaker の大きさ、expander が働き始める大きさ、mic ごとの下げている量) は、小数点以下 3 桁に丸めます。利用者が子の window を狭めると、mic の枠と設定のまとまりは折り返して並びます。
+専用の画面は、つまみの設定を Input (Input gain) と Expander のまとまりに分け、Mix を持つ版ではその下に Output のまとまりを置きます。Expander のまとまりは Ratio を先頭に置き、Trigger (Threshold、Reference offset、Reference hold) と Response (Knee、Attack、Release、Hold) を続けます。Ratio が既定の 1 の時、expander は音を変えません。この時、画面は expander の lamp を消し、Trigger と Response の設定を暗く示し、開始の線を点線にし、Ratio を 1 より大きくすると残りの expander の設定が効く事を文で示します。利用者は、暗く示した設定も操作できます。この 9 個の設定は汎用の画面と同じ部品を使います。つまみは一覧で得た parameter の path に値を書き、利用者が plugin の表示の文字を double click すると、その場で文字を入力できます。設定の欄は、汎用の画面と同じく plugin の表示の文字を示します。画面が自分で示す数値 (Speaker の大きさ、expander が働き始める大きさ、mic ごとの下げている量) は、小数点以下 3 桁に丸めます。利用者が子の window を狭めると、mic の枠と設定のまとまりは折り返して並びます。
+
+Output のまとまりは、Mix (`0x100B`、ghidorah-aec v0.10.0 以降) のつまみと、何を混ぜるかの短い案内を示します。Mix は、echo を除いた音と元の mic の音を混ぜる割合です。既定の 100 % では echo を除いた音だけが、0 % では元の mic の音だけが、50 % では両方が半分ずつ出ます。0 % に近づけるほど、echo が戻ります。元の mic の音は、Input gain を掛ける前の音です。plugin は、元の mic の音を自分の遅延と同じだけ遅らせるので、二つの音の時刻はそろいます。Mix は音を止めずに変えられ、plugin が報告する遅延も変わりません。plugin が動けない間は、Mix の値にかかわらず、その insert は無音です。Mix を持たない版では、画面はつまみも案内も示しません。
 
 つまみの下には、次の二つの設定を、値を選ぶ button と短い案内で示します。画面は、plugin が各値に付けた名前を button に示します。利用者が button を押すと画面がその値を書き、plugin の今の値の button が押された形になります。その parameter を持たない版では、画面は button も案内も示しません。
 
@@ -319,6 +321,8 @@ CLAP の plugin の insert の子の window は、上側の Sidechain inputs に
 - Compute device (`0x1009`、ghidorah-aec v0.3.0 以降) は、計算の装置を CPU と Integrated GPU から選びます。
 
 計算の装置を変えると plugin が始め直され、使えるようになるまで、その insert を通る音が止まります。ghidorah-aec v0.3.0 と v0.3.1 では、Integrated GPU を初めて選んだ時に、十秒ほど掛かる事があります。plugin が始まるまでの間に動かした fader などのほかの操作は、plugin が始まった後に反映されます。Integrated GPU を使えるのは、対応する内蔵 GPU を持つ Windows だけです。Linux で選ぶと、plugin は始まりません。選んだ装置で plugin を始められない時は、音が止まったままになり、理由が Compute device のすぐ下に出ます。plugin が伝えたエラーの詳細もこの理由に含まれ、REST の `GET /parameters` ではその insert の `failure_reason` で読めます。音が戻らない時は、CPU を選びます。CPU を選び直して音を戻せるのは v0.3.1 からで、v0.3.0 では、その後に mixer を作り直す必要があります。
+
+plugin が、この画面に決まった置き場所の無い設定を持つ時 (後の版が設定を足した時など)、画面は一番下の Other settings のまとまりに、その設定を汎用の画面と同じ部品で、plugin が並べる順に示します。plugin が隠すと示した設定 (`HIDDEN`)、名前の無い設定、書けない値は示しません。そのような設定が無い時、画面はこのまとまりを示しません。
 
 子の window の上側に示す Ahead blocks が足りない時は、計算が期限に間に合わず、音が途切れる事があります。insert の編集で、CPU で計算する時は Ahead blocks を 8 (32 ms) に、Integrated GPU で計算する時は 16 (64 ms) にしてください。その分だけ音が遅れます。理由と YAML の書き方は [mixer の設定例](mixer.md#sidechain-の入力に別の音をつなぐ)にあります。
 
