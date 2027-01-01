@@ -347,6 +347,10 @@ CLAP の insert を使う場合は、program の CLAP の main thread で mixer 
 
 clock は `os`、[`program`](#program-を-clock-にする)、または `{port: 名前, side: input}` / `output` で指した device を選べます。省略時は、strip の記載順で最初の録音 device を使い、そのような strip が無ければ OS を使います。network の出す側は mixer の rate と選んだ clock で block を送ります。device を clock に選んだ mixer は、その device の callback が進んだ分を使い、OS の時刻で送信時刻を決めません。
 
+Windows では、音声 device の録音と再生、OS または device を clock にした mixer の音の処理、network の送受信、CLAP の先行処理と thread pool の各 thread が、Windows の音声処理の優先度を得るために MMCSS の `Pro Audio` に登録します。`clock: program` では呼び出し元が音を処理し、その thread の優先度を決めます。
+
+MMCSS に登録できる thread の数は、同じ process の他の library や plugin の分を含めて既定で 32 です。上限に達すると、後から起動した thread は通常の優先度で処理を続けます。
+
 録音 device が動作中に音の一部を渡さず、録音の位置を進めることがあります。欠けた長さがその入口の `buffer_ms` 以下なら、mixer は同じ長さの 0 を入れ、後に届いた音を device が示した位置の差どおりに置きます。録音 device が mixer の clock の場合は、clock も欠けた長さだけ進みます。入口の buffer を超える欠けでは、mixer は量を統計と log に示します。その後の音の位置は保証しません。
 
 次の構成は二つの録音 device の clock_group を宣言します。検査は device を開かないので、利用者は実際に mixer を動かす前に device の名前を Windows の一覧から選びます。
@@ -776,6 +780,8 @@ StatisticsReader は port と向きごとに、missing_frames / late_packets の
 network の入口は、宣言した ch の数、sample rate、sample の形式、block の長さと違う packet を音に使いません。C は `ghidorah_protocol_receiver_format_mismatch_statistics`、`ghidorah_mixer_port_format_mismatch_statistics` または `ghidorah_statistics_reader_format_mismatch_read` で `ghidorah_protocol_format_mismatch_stats` を得ます。C++ と Python は受け手の統計、port の状態、統計の読みの `format_mismatch` に同じ値を返します。`packets` は受け手の現在の履歴の累計で、`expected` と `received` は宣言した形式と最後に受けた不一致の形式です。形式は `sample_rate`、`channels`、`sample_format`、`block_frames` を持ちます。fragment と重複は datagram ごとに数え、不正な packet は数えません。C と C++ の `received` は不一致を受けるまで 0、Python は `None` です。network の入口以外では、累計と形式の数値は 0 です。
 
 native の library は、device の停止と復帰、network の入口の port を開き直せない事と復帰、network の出口の送信の失敗と復帰、録音 device が渡さなかった音、入口の音の途切れ、CLAP の先行処理の失敗などの記録 (log) を、process の標準エラーに一行ずつ出します。Python の `contextlib.redirect_stderr` と `sys.stderr` の差し替えは、この出力に効きません。記録を file に残す時は、process の標準エラーを file に向けて起動します (`python -m ghidorah_control mixer.yaml 2> ghidorah.log` など)。Windows の `pythonw.exe` は標準エラーを持たないので、`python.exe` を window なしで起動し、標準エラーに file を渡します。
+
+Windows では、mixer が MMCSS への登録と優先度の設定の結果を標準エラーに出します。`MMCSS clock registration=ok priority=ok` は音の処理の thread で両方が成功した例です。network の入口は `network_input`、出口は `network_output`、CLAP の先行処理は `ahead_insert`、thread pool は `thread_pool` と表示します。`registration=failed` は登録の失敗、`priority=failed` は登録後の優先度の設定の失敗を示し、`error` に Windows のエラー番号が付きます。
 
 CLAP の plugin が渡した文は `CLAP plugin log bus="main" name="effect" severity=error message="Device unavailable"` の形で出ます。strip に置いた insert では `strip="voice"` のように表示します。文が長い時は UTF-8 の文字の境目で切り、改行や制御文字を空白に置き換えます。受けきれなかった文の数は `CLAP plugin log records dropped bus="main" name="effect" count=23` の形でまとめて出ます。plugin の初期化、state の復元、activate、音の処理の開始に失敗した時は、その段で同じ plugin が渡した `error` と `fatal` の文を失敗の理由に添えます。
 

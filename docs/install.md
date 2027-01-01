@@ -56,6 +56,8 @@ target_link_libraries(my_app PRIVATE ghidorah::protocol)
 
 C では `<ghidorah/protocol.h>`、C++ では `<ghidorah/protocol.hpp>` を include します。Windows の application は、`bin/` の DLL を exe と同じ directory に置くか、その directory を application の DLL の探索に登録してください。
 
+Windows では、`Sender` と `Receiver` は音の送信と受信にそれぞれ専用の thread を使います。各 thread は MMCSS の `Pro Audio` に参加し、handle 一つにつき process の参加枠 (既定で 32 thread) を一つ使います。参加できない時も通常の優先度で送信と受信を続けます。`DrivenSender` と `PositionedReceiver` は呼び手の thread で動くため、呼び手が優先度を決めます。
+
 ## Python から使う
 
 Python の `ghidorah-protocol` は protocol の送り手と受け手を持ち、`ghidorah` は mixer も持ちます。`ghidorah` は同じ version の `ghidorah-protocol` に依り、送り手と受け手、設定と統計、[返答の結果](python.md#返答ごとに送信結果を読む)に使う公開の型を再び公開します。
