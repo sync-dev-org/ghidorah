@@ -33,6 +33,10 @@ sends:
   mix: {from: {strip: voice}, to: main}
 ```
 
+application は server の起動処理 (ASGI lifespan) で構成を読み、mixer を作る前に、[標準の場所と `CLAP_PATH`](mixer.md#clap-の-model-を用意する) の全ての CLAP plugin と、構成が path で指す plugin を読み込みます。構成で使わない plugin も、対応する全ての model を用意します。用意が終わるまで command は HTTP の port を開きません。初回の取得を待つ間は、ブラウザと監視用の HTTP client から接続できません。
+
+端末の log には、読み込む file、model の名前、受信した byte 数、読み込みを飛ばした理由と取得に失敗した理由が出ます。起動中に Ctrl+C を押すと、application は用意を中止して終了します。用意できない model があっても残りを試し、起動を続けます。その model を使う plugin が初期化できない場合は、application が構成を拒みます。動作中の構成変更では model を取りません。
+
 利用者はブラウザで <http://127.0.0.1:8000/> を開きます。別の host から接続する時は、待ち受ける address を指定します。
 
 ```sh

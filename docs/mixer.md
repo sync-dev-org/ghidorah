@@ -374,6 +374,31 @@ strips:
 
 mixer は、同じ clock の group の全 device に同じ clock 補正を掛けます。device が渡す音の中にある、device 間の遅れの差の動きは、そのまま残ります。mixer は、buffer の長さが同じ組の録音 device について、音が届いた時刻を使って読み始めの位置を揃えます。まだ音が届いていない device と止まっている device の音は 0 とし、他の device を待たせません。後から読み始める device は、保持している音の範囲で、読んでいる device に位置を合わせます。止まっている間に mixer が 0 の音を置いた録音 device が戻ると、mixer はその device を読んでいるほかの device に合わせて読み始めます。全台が止まって戻った場合は、最初と同じ手順で位置を揃え、音がまだ届かない device を待ちません。位置を揃えるために、読む用意のできた device の音が保持から落ちるまで待つことはありません。buffer の目標量を保って読み続けるために、sample rate の低い device でより長い音が必要になる場合があります。mixer はその device の音を、必要な長さの差だけ古い位置から読み始めます。例えば、mixer の sample rate が 48 kHz で、buffer の長さが 20 ms または 40 ms の時、16 kHz と 48 kHz の device で必要な長さは同じです。device ごとに音が届くまでの遅れの差や、動き続けている device で buffer の長さを超えて音が失われた後の位置の差は残ることがあります。利用者は同じ clock で動く録音 device にだけ同じ group 名を付けます。clock_group は device の input だけが受け、YAML では空の名前を拒否します。group を指定しない device は独立して clock のずれを吸収します。
 
+## CLAP の model を用意する
+
+`ghidorah run` と遠隔の制御の application は、起動時の構成を読んだ後、最初の mixer を作る前に、下表の directory とその下の `.clap` を全て読み込みます。`CLAP_PATH` には Windows では `;`、Linux では `:` で区切って directory を加えられます。さらに、構成中の insert が `path` で指す file を加えます。
+
+| OS | 標準の場所 |
+|---|---|
+| Windows | `%COMMONPROGRAMFILES%\CLAP`、`%LOCALAPPDATA%\Programs\Common\CLAP` |
+| Linux | `$HOME/.clap`、`/usr/lib/clap` |
+
+構成で使わない plugin も読み込むため、insert を一つも置かない時も第三者の code が動きます。同じ正規化済みの path は一回の探索で一度だけ読み、同じ id の別 file にはそれぞれ用意を求めます。plugin が対応する全ての model を用意し、取得済みの有効な物を再利用します。全ての file を一つずつ処理し終えるまで、起動は待ちます。読み込めない file は理由を示して飛ばします。用意できない model がある時は、理由を示して残りを試し、起動を続けます。その model が必要な insert の初期化に失敗すると mixer の生成が失敗します。
+
+自分の program に組み込む時は、CLAP の main thread で、最初の mixer を作る前に `ghidorah_prepare_models` または `ghidorah::prepare_models` を一度呼びます。これらの関数を呼ぶと、model の用意が終わるか中止するまで同じ thread で待ちます。構成の読み込み、mixer の生成、実行中の構成の変更だけでは用意を求めません。起動後に加えた file は、次の起動時に探索範囲に入れば対象になります。
+
+C では `ghidorah_model_callbacks` の `user_data` に自分の値を渡せます。C++ では `ghidorah::ModelCallbacks` の関数にその値を capture できます。全ての callback は省略できます。指定した関数は呼び出した thread で動きます。
+
+| callback | 受け取る内容と返す物 |
+|---|---|
+| `loading` | 読み込む直前の file の path |
+| `skipped` | 読み込みに失敗した path と理由 |
+| `progress` | path、model の名前、受信した byte 数、総 byte 数 (不明なら 0) |
+| `failed` | path、model の名前、理由の全文。factory 全体の失敗では名前は空文字列 |
+| `should_stop` | 中止する時に C は 1、C++ は `true` を返す |
+
+C の callback の第 1 引数は `user_data` です。文字列は UTF-8 で、呼び出しの間だけ有効です。C++ の callback が例外を投げると、host が中止を求め、plugin から戻った後に呼び手へ同じ例外を投げます。C の関数が `GHIDORAH_OK` を返したら、出力の `ghidorah_model_result` を読みます。全てそろった時は `GHIDORAH_MODELS_READY`、失敗がある時は `GHIDORAH_MODELS_FAILED`、中止した時は `GHIDORAH_MODELS_CANCELLED` です。中止は失敗より優先します。C++ の戻り値は順に `ghidorah::ModelResult::ready`、`failed`、`cancelled` です。
+
 ## CLAP の insert
 
 利用者は strip と bus の insert に `kind: clap`、`plugin_id`、任意の `path` と `state` を指定します。
@@ -450,6 +475,14 @@ buses:
 - 送り元の接続が処理の輪を作る時 (plugin を置いた bus 自身を送り元にするなど)、mixer はその接続に 1 block の遅れを入れます。一覧の insert の `keys` は、接続ごとの遅れを `delay_frames` で返します
 
 遠隔の制御の application の画面は、この接続を Sidechain inputs として示します。画面の sidechain の入力は、構成の `keys` に当たります。
+
+### plugin の作者が model の用意に対応する
+
+Windows と Linux の `ghidorah` の archive にある `include/ghidorah/clap-models.h` と CLAP SDK の header を使います。plugin は `clap_entry.get_factory` で `GHIDORAH_CLAP_MODELS_FACTORY_ID` (`org.ghidorah.models/1`) に対し、`ghidorah_clap_models_factory_t` への pointer を返します。model を使わない file は NULL を返します。ghidorah の library への link は不要です。
+
+host は `clap_entry.init` から `deinit` の間に、その file の instance が無い状態で `prepare(factory, host)` を呼びます。plugin は同じ file が提供する全ての plugin に必要な model を確認し、有効な物を再利用し、足りない物を取得します。取得先、照合、変換、保存先は plugin が決めます。別の process が同時に用意する場合も扱ってください。
+
+plugin は、呼ばれた thread で `host->progress` に転送開始時と進行時の量を渡します。失敗した model ごとに `host->failed` に名前と、手動で置く path など利用者が対処できる理由を渡し、残りを試します。転送が進まない間も 100 ms に一度以上 `host->should_stop` を呼びます。中止を求められたら、すでに行っている変換や照合を終え、残りの model の失敗を報告せずに止めます。`prepare` が始めた仕事は全て戻る前に終え、host の pointer を残さず、全てがそろった時だけ `true` を返します。
 
 ### plugin から入力の ch ごとに録音元を読む
 
@@ -567,6 +600,10 @@ int main(void) {
     ghidorah_mixer* mixer = NULL;
     ghidorah_configuration_snapshot* snapshot = NULL;
     ghidorah_apply_result result;
+    ghidorah_model_result models;
+    check(ghidorah_prepare_models(&config, NULL, &models));
+    if (models == GHIDORAH_MODELS_CANCELLED) return 0;
+    if (models == GHIDORAH_MODELS_FAILED) fprintf(stderr, "Some models are unavailable.\n");
     check(ghidorah_mixer_create(&config, &mixer));
     check(ghidorah_mixer_configuration(mixer, &snapshot));
     const ghidorah_mixer_config* accepted = ghidorah_configuration_snapshot_get(snapshot);
@@ -644,6 +681,9 @@ int main() {
     config.buses.push_back(bus);
     config.sends = {{"mix", {GHIDORAH_NODE_STRIP, "voice"}, "main"}};
 
+    const auto models = ghidorah::prepare_models(config);
+    if (models == ghidorah::ModelResult::cancelled) return 0;
+    if (models == ghidorah::ModelResult::failed) std::cerr << "Some models are unavailable.\n";
     ghidorah::Mixer mixer(config);
     auto accepted = mixer.configuration();
     if (mixer.apply(accepted) != GHIDORAH_CHANGE_UNCHANGED) return 1;

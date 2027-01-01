@@ -115,6 +115,9 @@ config = gd.MixerConfig(
 )
 # Parsing and writing a configuration do not open devices or sockets.
 recalled = gd.MixerConfig.from_yaml(config.to_yaml())
+models = gd.prepare_models(recalled, loading=print, skipped=print, progress=print, failed=print)
+if models == gd.ModelResult.CANCELLED:
+    raise SystemExit
 with gd.Mixer(recalled) as mixer:
     accepted = mixer.configuration()
     assert mixer.apply_configuration(accepted) == gd.ApplyResult.UNCHANGED
@@ -147,6 +150,14 @@ with gd.Mixer(recalled) as mixer:
     print(levels.read())
     levels.close()
 ```
+
+### 最初の mixer を作る前に model を用意する
+
+`gd.prepare_models(config)` は、[標準の場所と `CLAP_PATH`](mixer.md#clap-の-model-を用意する) にある全ての CLAP plugin と、構成の path が指す plugin を読み込み、各 plugin が対応する model を全て用意するまで待ちます。利用者は起動時に CLAP の main thread から一度呼びます。構成の読み込み、`Mixer` の生成、`apply_configuration` は、この処理を呼びません。
+
+`loading(path)`、`skipped(path, reason)`、`progress(path, model, received_bytes, total_bytes)`、`failed(path, model, reason)`、`should_stop()` を keyword 引数で渡せます。どれも省略できます。`total_bytes` の 0 は総量が不明な場合です。`failed` の `model` が空の時は file 全体の失敗です。各 callback は呼び手の thread で動き、転送を待つ間は GIL を放します。
+
+全て用意できた時は `gd.ModelResult.READY`、失敗がある時は `gd.ModelResult.FAILED`、`should_stop` が `True` を返して中止した時は `gd.ModelResult.CANCELLED` が返ります。失敗後の中止も `CANCELLED` です。Python の main thread で Ctrl+C を受けると、plugin が処理を終えた後に `KeyboardInterrupt` が上がります。callback の例外も用意を止め、同じ例外を呼び手へ返します。
 
 `MixerConfig` は `sample_rate`、`clock` と、`ports`、`strips`、`buses`、`sends` の list を持ちます。書かない欄は `None` で、既定を埋める前の object から読む値も `None` です。完全な構成では native が省いた値に既定を使い、差分の merge では今の値を保ちます。完全な構成の読み出しは、確定した設定値を返します。利用者は各 list を所有するコピーとして読み、編集した list 全体を代入します。port の `input` と `output` もコピーなので、利用者は編集した側を port に代入し、その port を持つ list を構成へ戻します。mixer は明示した `apply_configuration` または parameter の操作で設定を受け付けます。
 

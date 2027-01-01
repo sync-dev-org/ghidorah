@@ -17,6 +17,12 @@ ghidorah run mixer.yaml --interval-ms 1000
 
 `run` は、起動時に読み込んだ構成で mixer を開始し、Ctrl+C または停止 signal まで動かします。plugin の失敗、device の停止、network の出口の送信の失敗など、音の処理が続く失敗は、理由を標準エラーに示して動き続けます。plugin の失敗の理由は、`CLAP insert bus="main" name="effect": ` のように、strip または bus の名前と insert の名前で始まります。音の処理が止まった時は、理由を示して終了 code 1 で終わります。`--interval-ms` は正の整数を受け、統計と level の表示の間隔を ms で指定します。既定の間隔は 1000 ms です。利用者が動いている構成を操作する時は、[library](mixer.md) または [遠隔の制御の application](control.md) を使います。
 
+### 起動時に CLAP の model を用意する
+
+`run` は構成を一度読み、最初の mixer を作る前に、[標準の場所と `CLAP_PATH`](mixer.md#clap-の-model-を用意する) で見つけた全ての `.clap` と構成が path で指す file を読み込みます。insert が一つも無い構成も対象です。plugin が足りない model を取る間、`run` は起動を待ちます。利用者は Ctrl+C で待ちをやめて終了できます。
+
+`run` は読み込む直前に file の path を、転送中は model の名前と受信した byte 数を標準エラーに出します。統計は標準出力で読めます。読み込めない file は理由を示して飛ばします。model を用意できない時は、理由を示し、残りを試してから起動を続けます。必要な model が無くて構成中の plugin が初期化に失敗した時は、mixer の生成が失敗します。`check`、`devices`、version と help は model を用意しません。
+
 ## YAML の例
 
 `check` は CLAP の plugin を読み込みません。plugin の file と id の有無、入出力の ch 数は `run` と構成の変更で確かめます。`run` は program の main thread の loop で plugin の callback、timer、POSIX の file descriptor の通知を処理します。
